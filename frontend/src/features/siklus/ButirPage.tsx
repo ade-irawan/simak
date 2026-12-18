@@ -14,7 +14,6 @@ type TabButir = "narasi" | "data" | "bukti" | "rubrik";
 
 export function ButirPage() {
   const { id } = useParams();
-  const { punya } = useAuth();
   const [tab, setTab] = useState<TabButir>("narasi");
   const q = useApi<Rec>(`/butir-siklus/${id}`);
   return (
@@ -51,7 +50,7 @@ export function ButirPage() {
                 </div>
                 <div className="stack" style={{ minWidth: 0 }}>
                   <PenilaianCard b={b} />
-                  {punya("dekan") && <PenugasanCard b={b} />}
+                  {b.dapat_menugaskan && <PenugasanCard b={b} />}
                 </div>
               </div>
             </>
@@ -89,7 +88,7 @@ function PenilaianCard({ b }: { b: Rec }) {
       </Field>
       <Field label="Catatan"><textarea style={{ minHeight: 84 }} value={catatan} onChange={(e) => setCatatan(e.target.value)} disabled={!bisa} placeholder="mis. menunggu laporan benchmarking" /></Field>
       <Button blok onClick={() => simpan.mutate()} disabled={!bisa || simpan.isPending}>{simpan.isPending && <span className="spinner" />} Simpan penilaian</Button>
-      {!bisa && !b.terkunci && <p className="field__help" style={{ marginTop: "0.6rem" }}>Anda bukan pengelola butir ini. Penugasan ditentukan Dekan.</p>}
+      {!bisa && !b.terkunci && <p className="field__help" style={{ marginTop: "0.6rem" }}>Anda bukan pengelola butir ini. Penugasan ditentukan Dekan atau Kaprodi.</p>}
       {simpan.error && <div style={{ marginTop: "0.8rem" }}><ErrorBox error={simpan.error} /></div>}
       <hr className="divider" />
       <dl className="kv">
@@ -102,18 +101,21 @@ function PenilaianCard({ b }: { b: Rec }) {
 }
 
 function PenugasanCard({ b }: { b: Rec }) {
+  const { punya } = useAuth();
+  const dekan = punya("dekan");
   const [pengelola, setPengelola] = useState<string>(b.pengelola);
   const [pj, setPj] = useState<string>(b.penanggung_jawab?.id ?? "");
-  const prodi = useApi<Rec>(`/siklus/${b.siklus_id}`);
-  const simpan = useAksi(() => api.put(`/butir-siklus/${b.id}/penugasan`, { pengelola, penanggung_jawab_id: pj || null }), {
-    sukses: "Penugasan diperbarui; antrean kerja staf ikut berubah", invalidate: ["/butir-siklus", "/siklus", "/saya"],
+  const simpan = useAksi(() => api.put(`/butir-siklus/${b.id}/penugasan`, { pengelola: dekan ? pengelola : undefined, penanggung_jawab_id: pj || null }), {
+    sukses: "Penugasan diperbarui; papan kerja penanggung jawab ikut berubah", invalidate: ["/butir-siklus", "/siklus", "/saya"],
   });
   return (
-    <Card judul="Penugasan (Dekan)" aksen="lime">
-      <Field label="Dikelola oleh">
-        <select value={pengelola} onChange={(e) => { setPengelola(e.target.value); setPj(""); }}><option value="prodi">Prodi</option><option value="fakultas">Fakultas (di luar kendali prodi)</option></select>
-      </Field>
-      <Field label="Penanggung jawab">{prodi.data && <PilihPenanggungJawab prodiId={prodi.data.prodi.id} pengelola={pengelola} nilai={pj} onUbah={setPj} />}</Field>
+    <Card judul={dekan ? "Penugasan (Dekan)" : "Penugasan (Kaprodi)"} sub={dekan ? "Pilih diri sendiri, Kaprodi, atau Staf Admin Fakultas/Prodi." : "Pilih diri sendiri atau Staf Admin Prodi di prodi Anda."} aksen="lime">
+      {dekan && (
+        <Field label="Dikelola oleh">
+          <select value={pengelola} onChange={(e) => { setPengelola(e.target.value); setPj(""); }}><option value="prodi">Prodi</option><option value="fakultas">Fakultas (di luar kendali prodi)</option></select>
+        </Field>
+      )}
+      <Field label="Penanggung jawab"><PilihPenanggungJawab siklusId={b.siklus_id} pengelola={pengelola} nilai={pj} onUbah={setPj} /></Field>
       <Button variant="lime" blok onClick={() => simpan.mutate()} disabled={simpan.isPending}>Tetapkan penugasan</Button>
       {simpan.error && <div style={{ marginTop: "0.8rem" }}><ErrorBox error={simpan.error} /></div>}
     </Card>

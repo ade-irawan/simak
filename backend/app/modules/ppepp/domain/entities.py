@@ -8,6 +8,7 @@ class StatusSiklusPpepp(StrEnum):
     DITETAPKAN = "ditetapkan"
     BERJALAN = "berjalan"
     SELESAI = "selesai"
+    DIBATALKAN = "dibatalkan"
 
 
 class StatusPenetapan(StrEnum):

@@ -1,21 +1,20 @@
-import type { Halaman, Rec } from "@/shared/api/types";
+import type { Rec } from "@/shared/api/types";
 import { useApi } from "@/shared/lib/hooks";
 
-/** Pilihan penanggung jawab: Staf Prodi (untuk prodi tertentu) dan/atau Staf Fakultas. */
-export function PilihPenanggungJawab({ prodiId, pengelola, nilai, onUbah }: { prodiId: string; pengelola: string; nilai: string; onUbah: (v: string) => void }) {
-  const sp = useApi<Halaman<Rec>>("/pengguna", { peran: "staf_prodi", prodi_id: prodiId, status: "aktif", per_page: 100 }, { enabled: pengelola === "prodi" });
-  const sf = useApi<Halaman<Rec>>("/pengguna", { peran: "staf_fakultas", status: "aktif", per_page: 100 });
+/** Pilihan penanggung jawab menurut wewenang pemakai (daftar dari server: Dekan → dirinya/Kaprodi/Staf Fakultas/Staf Prodi;
+ *  Kaprodi → dirinya/Staf Prodi prodinya). Pemeriksaan di server memakai daftar yang sama. */
+export function PilihPenanggungJawab({ siklusId, pengelola, nilai, onUbah }: { siklusId: string; pengelola: string; nilai: string; onUbah: (v: string) => void }) {
+  const q = useApi<Rec[]>(`/siklus/${siklusId}/calon-penanggung-jawab`, { pengelola });
+  const ada = q.data?.some((g) => g.pengguna.some((u: Rec) => u.id === nilai));
   return (
-    <select value={nilai} onChange={(e) => onUbah(e.target.value)}>
+    <select value={nilai} onChange={(e) => onUbah(e.target.value)} aria-label="Penanggung jawab">
       <option value="">— Belum ditugaskan —</option>
-      {pengelola === "prodi" && (
-        <optgroup label="Staf Admin Prodi">
-          {sp.data?.data.map((u) => <option key={u.id} value={u.id}>{u.nama}</option>)}
+      {nilai && q.data && !ada && <option value={nilai}>(penanggung jawab saat ini)</option>}
+      {q.data?.map((g) => (
+        <optgroup key={g.peran} label={g.label}>
+          {g.pengguna.map((u: Rec) => <option key={u.id} value={u.id}>{g.peran === "dekan" ? `${u.nama} (saya)` : u.nama}</option>)}
         </optgroup>
-      )}
-      <optgroup label="Staf Admin Fakultas">
-        {sf.data?.data.map((u) => <option key={u.id} value={u.id}>{u.nama}</option>)}
-      </optgroup>
+      ))}
     </select>
   );
 }

@@ -23,6 +23,7 @@ from app.core.config import get_settings
 from app.core.database import get_engine
 from app.core.exceptions import AksesDitolak, GalatDomain
 from app.core.logging import request_id_ctx, setup_logging
+from app.infrastructure.backup.status import mode_aktif
 from app.infrastructure.storage.minio_storage import dapatkan_penyimpanan
 from app.modules.asesmen.api.router import router as r_asesmen
 from app.modules.audit.api.router import router as r_audit
@@ -34,6 +35,7 @@ from app.modules.laporan.api.router import router as r_laporan
 from app.modules.llm.api.router import router as r_llm
 from app.modules.notifikasi.api.router import router as r_notifikasi
 from app.modules.notifikasi.application.penangan import daftarkan_penangan
+from app.modules.pemeliharaan.api.router import router as r_pemeliharaan
 from app.modules.pengguna.api.router import router as r_pengguna
 from app.modules.penilaian.api.router import router as r_penilaian
 from app.modules.ppepp.api.router import router as r_ppepp
@@ -110,6 +112,15 @@ def create_app() -> FastAPI:
             response.headers.setdefault("Cache-Control", "no-store")
         return response
 
+    jalur_bebas = (f"{p}/health", f"{p}/pemeliharaan/status")
+
+    @app.middleware("http")
+    async def mode_pemeliharaan(request: Request, call_next):  # noqa: ANN001, ANN202
+        """Selama pemulihan, basis data sedang diganti: semua permintaan API (selain pemantauan) ditolak dengan 503."""
+        if request.url.path.startswith(p) and request.url.path not in jalur_bebas and await mode_aktif():
+            return _galat(503, "SISTEM_DIPULIHKAN", "Sistem sedang dipulihkan dari backup. Coba lagi beberapa menit lagi.")
+        return await call_next(request)
+
     @app.exception_handler(GalatDomain)
     async def galat_domain(request: Request, exc: GalatDomain) -> JSONResponse:
         if isinstance(exc, AksesDitolak) and not exc.dicatat:
@@ -153,6 +164,7 @@ def create_app() -> FastAPI:
         r_penilaian,
         r_asesmen,
         r_llm,
+        r_pemeliharaan,
     ):
         app.include_router(router, prefix=p)
 

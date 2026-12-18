@@ -20,7 +20,7 @@ from app.modules.referensi.public import Prodi
 
 router = APIRouter(tags=["audit"])
 
-_AKSI_SISTEM = ("login.", "logout", "akun.", "sandi.", "pengguna.", "penugasan.", "pengaturan.", "akses.")
+_AKSI_SISTEM = ("login.", "logout", "akun.", "sandi.", "pengguna.", "penugasan.", "pengaturan.", "akses.", "pemeliharaan.")
 _DETAIL_AMAN = {"alasan", "sisa", "sampai", "kunci", "peran", "email"}
 
 

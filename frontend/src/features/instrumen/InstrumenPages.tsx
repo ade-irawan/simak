@@ -8,12 +8,13 @@ import { angka, labelEnum, namaLam } from "@/shared/lib/format";
 import { Alert, Button, Card, ErrorBox, Field, Icon, Modal, Muat, PageHead, Pill, StatusPill, Tabel, Tabs, type Kolom } from "@/shared/ui";
 import { SUMBER } from "../siklus/konstanta";
 
-const INV = ["/instrumen", "/butir-instrumen", "/pemetaan", "/siklus"];
+const INV = ["/instrumen", "/butir-instrumen", "/pemetaan", "/siklus", "/butir-siklus", "/dasbor", "/laporan", "/saya"];
 
 export function InstrumenList() {
   const { punya } = useAuth();
   const nav = useNavigate();
   const [impor, setImpor] = useState(false);
+  const [hapus, setHapus] = useState<Rec | null>(null);
   const q = useApi<Rec[]>("/instrumen");
   const aktifkan = useAksi((id: string) => api.post(`/instrumen/${id}/aktifkan`), { sukses: "Instrumen diaktifkan dan versi lama diarsipkan", invalidate: INV });
   const kolom: Kolom<Rec>[] = [
@@ -23,6 +24,7 @@ export function InstrumenList() {
     { kunci: "aksi", judul: "", render: (i) => (
       <div className="row" style={{ justifyContent: "flex-end" }} onClick={(e) => e.stopPropagation()}>
         {punya("dekan") && i.status === "draf" && <Button size="sm" variant="lime" onClick={() => aktifkan.mutate(i.id)} disabled={aktifkan.isPending}>Setujui &amp; aktifkan</Button>}
+        {punya("dekan") && <Button size="sm" variant="ghost" title={`Hapus ${i.nama}`} onClick={() => setHapus(i)}><Icon name="trash" size={14} /> Hapus</Button>}
       </div>
     ) },
   ];
@@ -32,6 +34,7 @@ export function InstrumenList() {
         aksi={punya("staf_fakultas") && <><TemplatButton /><Button onClick={() => setImpor(true)}><Icon name="upload" size={15} /> Impor instrumen (XLSX)</Button></>} />
       <Muat q={q}>{(d) => <Tabel kolom={kolom} baris={d} id={(i) => i.id} onKlik={(i) => nav(`/instrumen/${i.id}`)} kosong="Belum ada instrumen." />}</Muat>
       {aktifkan.error && <ErrorBox error={aktifkan.error} />}
+      {hapus && <HapusInstrumenModal instrumen={hapus} onTutup={() => setHapus(null)} onSelesai={() => setHapus(null)} />}
       {impor && <ImporModal onTutup={() => setImpor(false)} onSelesai={(id) => { setImpor(false); nav(`/instrumen/${id}`); }} />}
     </div>
   );
@@ -79,18 +82,61 @@ function ImporModal({ onTutup, onSelesai }: { onTutup: () => void; onSelesai: (i
   );
 }
 
+/* ------------------------------------------------------------------ hapus (Dekan) */
+function HapusInstrumenModal({ instrumen, onTutup, onSelesai }: { instrumen: Rec; onTutup: () => void; onSelesai: () => void }) {
+  const q = useApi<Rec>(`/instrumen/${instrumen.id}/pemakai`);
+  const [ketik, setKetik] = useState("");
+  const pakai: Rec[] = q.data?.siklus ?? [];
+  const terkunci = q.data && !q.data.dapat_dihapus;
+  const hapus = useAksi(() => api.del(`/instrumen/${instrumen.id}`, pakai.length ? { dengan_siklus: "true" } : undefined), {
+    sukses: (r) => `Instrumen dihapus${r.siklus_dihapus ? ` bersama ${r.siklus_dihapus} siklus` : ""}`, invalidate: INV, onSuccess: onSelesai,
+  });
+  const cocok = !pakai.length || ketik.trim() === String(instrumen.kode_versi);
+  return (
+    <Modal judul="Hapus instrumen?" onTutup={onTutup} footer={<><Button variant="ghost" onClick={onTutup}>Batal</Button><Button variant="danger" disabled={!q.data || terkunci || !cocok || hapus.isPending} onClick={() => hapus.mutate()}>{hapus.isPending && <span className="spinner" />} {pakai.length ? `Hapus instrumen dan ${pakai.length} siklus` : "Hapus instrumen"}</Button></>}>
+      <Muat q={q}>
+        {() => (
+          <div className="stack">
+            <p><strong>{instrumen.nama}</strong> <span className="mono">({instrumen.kode_versi})</span> — {labelEnum(instrumen.status)}</p>
+            <Alert jenis="warn">Seluruh kriteria, butir, rubrik, aturan peringkat, dan aturan pemetaan versi ini ikut terhapus dan tidak dapat dikembalikan (kecuali dari backup). Tindakan dicatat di log audit.</Alert>
+            {pakai.length > 0 && (
+              <>
+                <Alert jenis={terkunci ? "danger" : "danger"} judul={`Dipakai ${pakai.length} siklus akreditasi`}>
+                  {terkunci
+                    ? "Ada siklus yang laporannya sedang menunggu validasi atau sudah disetujui. Kembalikan atau buka kembali laporan itu lebih dulu, atau pindahkan siklus ke versi instrumen lain."
+                    : "Menghapus instrumen ini juga menghapus siklus berikut beserta lembar kerja, narasi, catatan validasi, dan dokumen ekspornya. Bukti di pustaka tidak dihapus; hanya tautannya ke butir yang hilang."}
+                </Alert>
+                <ul className="reasons">{pakai.map((s) => <li key={s.id}><strong>{s.nama}</strong> — prodi {s.prodi.nama}, siklus {labelEnum(s.status)}, laporan {labelEnum(s.laporan)}{s.terkunci ? " (terkunci)" : ""}</li>)}</ul>
+                {!terkunci && (
+                  <Field label={`Ketik ${instrumen.kode_versi} untuk menyetujui penghapusan`}>
+                    <input value={ketik} onChange={(e) => setKetik(e.target.value)} placeholder={String(instrumen.kode_versi)} autoComplete="off" />
+                  </Field>
+                )}
+              </>
+            )}
+            {hapus.error && <ErrorBox error={hapus.error} />}
+          </div>
+        )}
+      </Muat>
+    </Modal>
+  );
+}
+
 /* ------------------------------------------------------------------ detail */
 export function InstrumenDetail() {
   const { id } = useParams();
   const { punya } = useAuth();
   const [tab, setTab] = useState<"butir" | "peringkat" | "pemetaan">("butir");
+  const [hapus, setHapus] = useState(false);
+  const nav = useNavigate();
   const q = useApi<Rec>(`/instrumen/${id}`);
   return (
     <div className="stack">
       <Muat q={q}>
         {(v) => (
           <>
-            <PageHead crumbs={[{ label: "Instrumen", to: "/instrumen" }, { label: v.kode_versi }]} judul={v.nama} sub={v.dasar_hukum ?? undefined} aksi={<StatusPill status={v.status} />} />
+            <PageHead crumbs={[{ label: "Instrumen", to: "/instrumen" }, { label: v.kode_versi }]} judul={v.nama} sub={v.dasar_hukum ?? undefined} aksi={<><StatusPill status={v.status} />{punya("dekan") && <Button variant="ghost" size="sm" onClick={() => setHapus(true)}><Icon name="trash" size={14} /> Hapus instrumen</Button>}</>} />
+            {hapus && <HapusInstrumenModal instrumen={v} onTutup={() => setHapus(false)} onSelesai={() => nav("/instrumen")} />}
             {v.status === "draf" && <Alert jenis="warn" judul="Draf — belum dipakai sistem">{punya("dekan") ? "Tinjau lalu aktifkan dari daftar instrumen." : "Staf Admin Fakultas dapat menyunting butir dan aturan pemetaan; Dekan menyetujui."}</Alert>}
             <div className="grid grid--4">
               <Card><Metric nilai={v.kriteria.length} label="Kriteria" /></Card>

@@ -89,6 +89,12 @@ async def minta_ekspor(
     return await svc.minta(pemanggil, siklus_id, data.jenis, data.format, data.final)
 
 
+@router.get("/siklus/{siklus_id}/ekspor/terakhir")
+async def ekspor_terakhir(siklus_id: UUID, pemanggil: Pemanggil = Depends(butuh(D, K, SP, SF)), svc: LayananEkspor = Depends(_ekspor)):
+    """Dokumen terakhir yang dibuat per jenis (hanya itu yang disimpan; membuat yang baru menggantikan yang lama)."""
+    return await svc.terakhir(pemanggil, siklus_id)
+
+
 @router.get("/ekspor/{ekspor_id}")
 async def status_ekspor(ekspor_id: UUID, pemanggil: Pemanggil = Depends(butuh(D, K, SP, SF)), svc: LayananEkspor = Depends(_ekspor)):
     return await svc.status(pemanggil, ekspor_id)

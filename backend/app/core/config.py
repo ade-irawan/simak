@@ -49,6 +49,12 @@ class Settings(BaseSettings):
     smtp_password: str = ""
     smtp_from: str = "simak@localhost"
 
+    #: Backup otomatis (tiap tengah malam WIB). Folder ini dipasang sebagai volume Docker ``backupdata``.
+    backup_dir: str = "/backup"
+    backup_aktif: bool = True
+    backup_retensi_hari: int = Field(default=14, ge=1)
+    backup_sertakan_berkas: bool = True
+
     demo_password: str = ""
     fakultas_nama: str = "Fakultas Sains dan Ilmu Komputer"
 

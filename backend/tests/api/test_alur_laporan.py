@@ -433,11 +433,13 @@ async def test_ekspor_final_hanya_setelah_disetujui_us_f3_d2(dunia, kimia, antre
     ).status_code == 409
     # staf prodi lain tidak dapat meminta ekspor siklus ini
     assert (await dunia.post("sp_ilkom", f"/siklus/{k['sid']}/ekspor", json={"jenis": "led", "format": "docx"})).status_code == 403
-    # hanya pemohon atau Dekan dapat melihat statusnya
+    # pemohon, Dekan, dan tim prodi yang sama dapat melihat statusnya (dokumen terakhir bersifat bersama); prodi lain tidak
     eid = r.json()["id"]
     assert (await dunia.get("k_kimia", f"/ekspor/{eid}")).status_code == 200
     assert (await dunia.get("dekan", f"/ekspor/{eid}")).status_code == 200
-    assert (await dunia.get("sp_kimia", f"/ekspor/{eid}")).status_code == 403
+    assert (await dunia.get("sp_kimia", f"/ekspor/{eid}")).status_code == 200
+    assert (await dunia.get("sp_ilkom", f"/ekspor/{eid}")).status_code == 403
+    assert (await dunia.get("k_ilkom", f"/ekspor/{eid}")).status_code == 403
     assert (await dunia.get("k_kimia", f"/ekspor/{eid}/unduh")).status_code == 409  # belum selesai
 
 

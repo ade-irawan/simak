@@ -61,8 +61,8 @@ backend/
 │   │   ├── pengguna/             # akun, penugasan peran, jendela asesor
 │   │   ├── referensi/            # fakultas, prodi, tahun akademik, pengaturan
 │   │   ├── instrumen/            # versi, kriteria, butir, rubrik, peringkat, pemetaan
-│   │   ├── siklus/               # siklus akreditasi, butir_siklus, narasi, penugasan butir
-│   │   ├── tridharma/            # dosen, statistik, kurikulum, kegiatan, publikasi, kerja sama, sarana, keuangan
+│   │   ├── siklus/               # siklus akreditasi, butir_siklus, narasi, penugasan butir, penghapusan versi instrumen
+│   │   ├── tridharma/            # dosen, statistik, kurikulum, kegiatan, publikasi, kerja sama, sarana, keuangan; ringkasan.py = bahan grafik
 │   │   ├── bukti/                # unggah berkas, tautan, link-checker
 │   │   ├── ppepp/                # standar SPM, penetapan, tahapan
 │   │   ├── dokumen_eksternal/    # hasil tracer dan kepuasan dari Direktorat Kemahasiswaan
@@ -71,9 +71,11 @@ backend/
 │   │   ├── asesmen/              # tampilan baca asesor, telaah
 │   │   ├── llm/                  # konfigurasi, permintaan draf narasi
 │   │   ├── notifikasi/
-│   │   └── audit/                # pembacaan log audit
+│   │   ├── audit/                # pembacaan log audit
+│   │   └── pemeliharaan/         # backup dan pemulihan (Admin IT); logika berat ada di infrastructure/backup
 │   ├── infrastructure/           # adaptor ke sistem luar (implementasi port)
 │   │   ├── storage/minio_storage.py
+│   │   ├── backup/               # pg_dump/pg_restore, kolam berkas bukti, retensi, status di Redis
 │   │   ├── llm/openai_compatible.py
 │   │   ├── documents/
 │   │   │   ├── docx_renderer.py
@@ -155,16 +157,17 @@ Modul yang isinya hampir seluruhnya CRUD (`referensi`, sebagian besar `tridharma
 | `referensi` | Fakultas, prodi, tahun akademik, pengaturan sistem | `fakultas`, `prodi`, `tahun_akademik`, `pengaturan_sistem` |
 | `instrumen` | Versi instrumen, impor butir dan rubrik, aturan peringkat, Mapping Engine, padanan antarversi. Disusun Staf Admin Fakultas, berlaku setelah disetujui Dekan | `instrumen_*`, `pemetaan_butir`, `indikator_inti` |
 | `siklus` | Membuka siklus, lembar kerja butir, simpan draf, narasi (hanya Kaprodi), penugasan butir ke staf | `siklus_akreditasi`, `butir_siklus`, `narasi_butir` |
-| `tridharma` | Data inti, deteksi duplikasi, atribusi lintas prodi, impor | tabel domain 7 |
+| `tridharma` | Data inti, deteksi duplikasi, atribusi lintas prodi, impor, ringkasan dan grafik pemantauan (`/{sumber}/ringkasan`, cakupan sama dengan daftar datanya) | tabel domain 7 |
 | `bukti` | Unggah ke MinIO, tautan, "Berlaku untuk", link-checker | `bukti`, `bukti_*` |
-| `ppepp` | Katalog standar SPM, penetapan oleh Dekan, tahapan P2 sampai P5, rekap | `standar_spm`, `penetapan_butir`, `tahapan_ppepp` |
+| `ppepp` | Katalog standar SPM (luaran, target per tahun, cakupan LAM; impor, templat, hapus massal), penetapan oleh Dekan, tahapan P2 sampai P5, rekap | `standar_spm`, `butir_standar_spm`, `luaran_butir_spm`, `penetapan_butir`, `tahapan_ppepp` |
 | `dokumen_eksternal` | Dokumen tracer dan kepuasan, impor indikator | `dokumen_eksternal`, `indikator_eksternal` |
-| `laporan` | Pengajuan, validasi, cuplikan, buka kembali, ekspor | `laporan`, `laporan_pengajuan`, `catatan_validasi`, `ekspor_dokumen` |
+| `laporan` | Pengajuan, validasi, cuplikan, buka kembali, ekspor (hanya dokumen terakhir per siklus dan jenis yang disimpan) | `laporan`, `laporan_pengajuan`, `catatan_validasi`, `ekspor_dokumen` |
 | `penilaian` | Simulasi skor, prediksi peringkat, gap analysis, benchmarking, dasbor | `simulasi_skor`, `nilai_indikator`, view pemantauan |
 | `asesmen` | Tampilan baca per butir atas cuplikan laporan yang disetujui, tanda telaah | `telaah_asesor`, cuplikan di `laporan_pengajuan` |
 | `llm` | Konfigurasi koneksi, permintaan draf narasi | `konfigurasi_llm`, `permintaan_llm` |
 | `notifikasi` | Notifikasi dalam aplikasi dan surel | `notifikasi` |
 | `audit` | Pembacaan log audit | `log_audit` |
+| `pemeliharaan` | Daftar backup, backup manual, pemulihan (Admin IT). Pekerjaan berat berjalan di worker (`worker/tasks/pemeliharaan.py`); status disimpan di Redis karena pemulihan menimpa basis data | tidak ada (berkas di volume `backupdata`) |
 
 Dua strategi penilaian ada di `penilaian/domain/`: `PenilaiBerbobot` (pola LAM INFOKOM) dan `PenilaiAmbangButir` (pola LAMSAMA). Keduanya memenuhi satu antarmuka `PenilaiPeringkat` dan dipilih berdasarkan data instrumen, sehingga LAM baru tidak menuntut perubahan di modul lain.
 
@@ -225,7 +228,7 @@ Isolasi antarprodi ditegakkan di tiga tempat, sehingga satu kelalaian tidak lang
 
 `Pemanggil` dibangun dari `penugasan_peran` yang aktif pada saat permintaan. Jendela asesor diperiksa di sini, sehingga akses berakhir tepat pada `berlaku_sampai`.
 
-Administrator Sistem/IT hanya memiliki izin pada modul `auth`, `pengguna` (operasi teknis), `referensi` (pengaturan), dan `audit`. Use case modul lain menolak peran ini.
+Administrator Sistem/IT hanya memiliki izin pada modul `auth`, `pengguna` (operasi teknis), `referensi` (pengaturan), `audit`, dan `pemeliharaan` (backup dan pemulihan). Use case modul lain menolak peran ini, kecuali membaca katalog standar mutu (`GET /standar-spm`) dan daftar LAM (`GET /lam`) yang merupakan rujukan terbuka bagi semua peran. Pemulihan menimpa seluruh basis data, jadi Dekan diberi notifikasi dan aksinya tercatat di audit serta di `riwayat.jsonl` yang tidak ikut tertimpa.
 
 Narasi hanya dapat disunting Kaprodi. Use case `SimpanNarasi` menolak Staf Admin Prodi dan Staf Admin Fakultas, termasuk ketika mereka menjadi penanggung jawab butir tersebut; izin mereka terbatas pada data, bukti, dan status kelengkapan (EC-30).
 
@@ -252,6 +255,7 @@ Tugas Celery adalah pembungkus tipis: memuat dependensi, lalu memanggil use case
 | Mengimpor data (XLSX, CSV) | Permintaan impor | `default` |
 | Mengirim surel notifikasi | Peristiwa domain | `default` |
 | Mengingatkan tenggat siklus | Terjadwal tiap hari | `periodik` |
+| Memangkas dokumen ekspor lama (menyisakan yang terakhir per siklus dan jenis) | Terjadwal pukul 03.00; juga seketika saat dokumen baru selesai | `periodik` |
 
 Antrean `dokumen` dan `llm` dipisah karena tugasnya lama dan berat, supaya tidak menahan tugas ringan. Hasil tugas ditulis ke tabel (`ekspor_dokumen`, `permintaan_llm`), sehingga status dapat dibaca API tanpa bergantung pada backend hasil Celery.
 

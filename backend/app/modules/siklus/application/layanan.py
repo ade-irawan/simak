@@ -6,7 +6,7 @@ from datetime import UTC, datetime
 from typing import Any
 from uuid import UUID
 
-from sqlalchemy import select, text, update
+from sqlalchemy import delete, select, text, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm.exc import StaleDataError
 
@@ -35,6 +35,7 @@ from app.modules.siklus.domain.entities import (
 from app.modules.siklus.infrastructure import repository as repo
 from app.modules.siklus.infrastructure.models import ButirSiklus, NarasiButir, SiklusAkreditasi
 
+LABEL_CALON = {D: "Dekan (saya)", K: "Kaprodi", SF: "Staf Admin Fakultas", SP: "Staf Admin Prodi"}
 URUTAN_STATUS = [StatusSiklus.PERSIAPAN, StatusSiklus.BERJALAN, StatusSiklus.SELESAI, StatusSiklus.ARSIP]
 
 
@@ -251,6 +252,76 @@ class LayananSiklus:
             "butir_lama_tanpa_padanan": tidak_terpetakan,
         }
 
+    # ============================================================ hapus instrumen (Dekan)
+    async def _pemakai(self, versi_id: UUID) -> tuple[Any, list[dict[str, Any]]]:
+        v = await self.session.get(instrumen.InstrumenVersi, versi_id)
+        if v is None:
+            raise TidakDitemukan("Versi instrumen tidak ditemukan.")
+        prodi = {p.id: p for p in await referensi.daftar_prodi(self.session)}
+        daftar = (
+            (
+                await self.session.execute(
+                    select(SiklusAkreditasi).where(SiklusAkreditasi.instrumen_versi_id == versi_id).order_by(SiklusAkreditasi.tanggal_mulai)
+                )
+            )
+            .scalars()
+            .all()
+        )
+        pakai: list[dict[str, Any]] = []
+        for s in daftar:
+            status_laporan = await laporan.status_siklus(self.session, s.id)
+            pakai.append(
+                {
+                    "id": s.id,
+                    "nama": s.nama,
+                    "status": s.status,
+                    "prodi": {"id": s.prodi_id, "kode": prodi[s.prodi_id].kode, "nama": prodi[s.prodi_id].nama},
+                    "laporan": status_laporan,
+                    "terkunci": status_laporan in ("menunggu_validasi", "disetujui"),
+                }
+            )
+        return v, pakai
+
+    async def pemakai_instrumen(self, pemanggil: Pemanggil, versi_id: UUID) -> dict[str, Any]:
+        """Siklus yang memakai versi instrumen: dasar peringatan sebelum Dekan menghapusnya."""
+        pemanggil.wajib(D)
+        v, pakai = await self._pemakai(versi_id)
+        return {
+            "instrumen": {"id": v.id, "nama": v.nama, "kode_versi": v.kode_versi, "status": v.status},
+            "siklus": pakai,
+            "dapat_dihapus": not any(p["terkunci"] for p in pakai),
+        }
+
+    async def hapus_instrumen(self, pemanggil: Pemanggil, versi_id: UUID, dengan_siklus: bool, penyimpanan: Any) -> dict[str, Any]:
+        """Dekan menghapus versi instrumen (mis. contoh demo). Bila masih dipakai siklus, siklus itu hanya ikut terhapus atas
+        persetujuan eksplisit (``dengan_siklus``) dan selama laporannya belum diajukan/disetujui; bukti tetap tersimpan di pustaka."""
+        pemanggil.wajib(D)
+        v, pakai = await self._pemakai(versi_id)
+        if pakai and not dengan_siklus:
+            raise KonflikStatus(
+                f"Instrumen ini dipakai {len(pakai)} siklus akreditasi ({', '.join(p['nama'] for p in pakai)}). "
+                "Hapus bersama siklusnya, atau pindahkan siklus ke versi instrumen lain lebih dulu.",
+                details=[{"siklus": pakai}],
+            )
+        terkunci = [p for p in pakai if p["terkunci"]]
+        if terkunci:
+            raise KonflikStatus(
+                f"Laporan siklus {', '.join(p['nama'] for p in terkunci)} sedang menunggu validasi atau sudah disetujui. "
+                "Kembalikan atau buka kembali laporan itu lebih dulu.",
+                details=[{"siklus": terkunci}],
+            )
+        ringkas = {"instrumen": f"{v.nama} ({v.kode_versi})", "status": v.status.value, "siklus_dihapus": [p["nama"] for p in pakai]}
+        async with self.uow:
+            for p in pakai:
+                await laporan.buang_berkas_ekspor_siklus(self.session, penyimpanan, p["id"])
+            if pakai:
+                await self.session.execute(delete(SiklusAkreditasi).where(SiklusAkreditasi.id.in_([p["id"] for p in pakai])))
+            await instrumen.hapus_versi(self.session, versi_id)
+            await audit.catat(
+                self.session, "instrumen.hapus", pemanggil=pemanggil, entitas="instrumen_versi", entitas_id=versi_id, detail=ringkas
+            )
+        return {"id": versi_id, "nama": v.nama, "kode_versi": v.kode_versi, "siklus_dihapus": len(pakai)}
+
     # ============================================================ butir
     async def daftar_butir(self, pemanggil: Pemanggil, siklus_id: UUID, param: ParamHalaman, filt: dict[str, Any]) -> dict[str, Any]:
         s = await self._muat(pemanggil, siklus_id)
@@ -369,6 +440,8 @@ class LayananSiklus:
             "catatan_validasi": catatan,
             "terkunci": terkunci,
             "dapat_disunting": boleh and not terkunci,
+            "dapat_menugaskan": bool(rules.peran_calon_penanggung_jawab(pemanggil, prodi_id=s.prodi_id, pengelola=b.pengelola))
+            and (pemanggil.punya(D) or b.pengelola == PengelolaButir.PRODI),
             "narasi_dapat_disunting": pemanggil.punya(K) and s.prodi_id in pemanggil.prodi_dari(K) and not terkunci,
         }
 
@@ -461,24 +534,64 @@ class LayananSiklus:
                 b.status_kelengkapan = StatusKelengkapan.DRAFT
         return {"bagian": n.bagian, "status": n.status, "sumber": n.sumber, "row_version": n.row_version, "updated_at": n.updated_at}
 
-    # ------------------------------------------------------------ penugasan (Dekan — US-G3)
-    async def _periksa_penanggung_jawab(self, prodi_id: UUID, pengelola: PengelolaButir, pj_id: UUID | None) -> None:
+    # ------------------------------------------------------------ penugasan (Dekan — US-G3; Kaprodi untuk butir prodinya)
+    async def _calon(self, pemanggil: Pemanggil, s: SiklusAkreditasi, pengelola: PengelolaButir) -> list[dict[str, Any]]:
+        """Calon penanggung jawab menurut wewenang pemanggil, dikelompokkan per peran. Sumber tunggal untuk pilihan di layar
+        sekaligus pemeriksaan di server, sehingga keduanya tidak mungkin berbeda."""
+        peran = rules.peran_calon_penanggung_jawab(pemanggil, prodi_id=s.prodi_id, pengelola=pengelola)
+        hasil: list[dict[str, Any]] = []
+        for p in (D, K, SF, SP):
+            if p not in peran:
+                continue
+            if p == D:
+                orang = [{"id": pemanggil.id, "nama": pemanggil.nama}]
+            else:
+                akun = await pengguna.penerima(self.session, p, s.prodi_id if p in (K, SP) else None)
+                orang = [{"id": u.id, "nama": u.nama} for u in sorted(akun, key=lambda u: u.nama.lower())]
+            hasil.append({"peran": p.value, "label": LABEL_CALON[p], "pengguna": orang})
+        return hasil
+
+    async def calon_penanggung_jawab(self, pemanggil: Pemanggil, siklus_id: UUID, pengelola: PengelolaButir | None) -> list[dict[str, Any]]:
+        pemanggil.wajib(D, K)
+        s = await repo.ambil_siklus(self.session, siklus_id)
+        if not pemanggil.punya(D):
+            pemanggil.wajib_kaprodi(s.prodi_id)
+        return await self._calon(pemanggil, s, pengelola or PengelolaButir.PRODI)
+
+    async def _periksa_penanggung_jawab(
+        self, pemanggil: Pemanggil, s: SiklusAkreditasi, pengelola: PengelolaButir, pj_id: UUID | None
+    ) -> None:
         if pj_id is None:
             return
-        penugasan = await pengguna.penugasan_aktif(self.session, pj_id)
-        peran_sf = any(p.peran == SF for p in penugasan)
-        peran_sp = any(p.peran == SP and p.prodi_id == prodi_id for p in penugasan)
-        if pengelola == PengelolaButir.FAKULTAS and not peran_sf:
-            raise ValidasiGagal("Butir yang dikelola fakultas harus ditugaskan kepada Staf Admin Fakultas.")
-        if pengelola == PengelolaButir.PRODI and not (peran_sp or peran_sf):
-            raise ValidasiGagal("Butir yang dikelola prodi harus ditugaskan kepada Staf Admin Prodi (atau Staf Fakultas yang membantu).")
+        if not any(u["id"] == pj_id for g in await self._calon(pemanggil, s, pengelola) for u in g["pengguna"]):
+            if pengelola == PengelolaButir.FAKULTAS:
+                pesan = "Butir yang dikelola fakultas hanya dapat ditugaskan kepada Dekan sendiri atau Staf Admin Fakultas."
+            elif pemanggil.punya(D):
+                pesan = "Penanggung jawab butir prodi harus Dekan sendiri, Kaprodi prodi ini, Staf Admin Prodi prodi ini, atau Staf Admin Fakultas."
+            else:
+                pesan = "Kaprodi hanya dapat menugaskan butir kepada dirinya sendiri atau Staf Admin Prodi di prodinya."
+            raise ValidasiGagal(pesan)
+
+    def _wajib_berwenang_menugaskan(
+        self, pemanggil: Pemanggil, b: ButirSiklus, s: SiklusAkreditasi, pengelola: PengelolaButir | None
+    ) -> None:
+        """Dekan menugaskan butir mana pun. Kaprodi hanya butir kelolaan prodi pada prodinya dan tidak mengubah pengelola."""
+        if pemanggil.punya(D):
+            return
+        pemanggil.wajib_kaprodi(s.prodi_id)
+        if b.pengelola != PengelolaButir.PRODI:
+            raise AksesDitolak("Butir ini dikelola fakultas; hanya Dekan yang dapat menugaskannya.", alasan="butir_kelolaan_fakultas")
+        if pengelola not in (None, PengelolaButir.PRODI):
+            raise AksesDitolak("Hanya Dekan yang dapat mengubah pengelola butir.", alasan="pengelola_hanya_dekan")
 
     async def tetapkan_penugasan(self, pemanggil: Pemanggil, butir_id: UUID, data: Any) -> dict[str, Any]:
-        pemanggil.wajib(D)
+        pemanggil.wajib(D, K)
         b, s = await self._butir_orm(butir_id)
-        await self._periksa_penanggung_jawab(s.prodi_id, data.pengelola, data.penanggung_jawab_id)
+        self._wajib_berwenang_menugaskan(pemanggil, b, s, data.pengelola)
+        pengelola = data.pengelola or b.pengelola
+        await self._periksa_penanggung_jawab(pemanggil, s, pengelola, data.penanggung_jawab_id)
         async with self.uow:
-            await self._terapkan_penugasan(pemanggil, b, s, data.pengelola, data.penanggung_jawab_id)
+            await self._terapkan_penugasan(pemanggil, b, s, pengelola, data.penanggung_jawab_id)
         return await self.detail_butir(pemanggil, butir_id)
 
     async def _terapkan_penugasan(
@@ -496,20 +609,19 @@ class LayananSiklus:
             prodi_id=s.prodi_id,
             detail={"lama": {"pengelola": lama[0], "pj": lama[1]}, "baru": {"pengelola": pengelola, "pj": pj}},
         )
-        if pj and pj != lama[1]:
+        if pj and pj != lama[1] and pj != pemanggil.id:
             await notifikasi.kirim(
                 self.session,
                 pj,
                 "butir.ditugaskan",
                 "Butir baru ditugaskan kepada Anda",
-                f"Dekan menugaskan satu butir akreditasi kepada Anda (siklus {s.nama}).",
+                f"{pemanggil.nama} menugaskan satu butir akreditasi kepada Anda (siklus {s.nama}).",
                 f"/butir/{b.id}",
             )
 
     async def penugasan_massal(self, pemanggil: Pemanggil, siklus_id: UUID, data: Any) -> dict[str, Any]:
-        pemanggil.wajib(D)
+        pemanggil.wajib(D, K)
         s = await repo.ambil_siklus(self.session, siklus_id)
-        await self._periksa_penanggung_jawab(s.prodi_id, data.pengelola, data.penanggung_jawab_id)
         butir = (
             (
                 await self.session.execute(
@@ -521,14 +633,27 @@ class LayananSiklus:
         )
         if len(butir) != len(set(data.butir_siklus_ids)):
             raise ValidasiGagal("Ada butir yang tidak termasuk siklus ini.")
+        for b in butir:
+            self._wajib_berwenang_menugaskan(pemanggil, b, s, data.pengelola)
+        # Pengelola baru berlaku untuk semua butir terpilih; tanpa itu, tiap butir mempertahankan pengelolanya dan
+        # penanggung jawab harus sah untuk semuanya.
+        pengelola_set = {data.pengelola or b.pengelola for b in butir}
+        for pengelola in pengelola_set:
+            await self._periksa_penanggung_jawab(pemanggil, s, pengelola, data.penanggung_jawab_id)
         async with self.uow:
             for b in butir:
-                await self._terapkan_penugasan(pemanggil, b, s, data.pengelola, data.penanggung_jawab_id)
-        return {"siklus_id": siklus_id, "jumlah": len(butir), "pengelola": data.pengelola, "penanggung_jawab_id": data.penanggung_jawab_id}
+                await self._terapkan_penugasan(pemanggil, b, s, data.pengelola or b.pengelola, data.penanggung_jawab_id)
+        return {
+            "siklus_id": siklus_id,
+            "jumlah": len(butir),
+            "pengelola": data.pengelola,
+            "penanggung_jawab_id": data.penanggung_jawab_id,
+        }
 
     async def papan_saya(self, pemanggil: Pemanggil) -> dict[str, Any]:
-        """Papan kerja staf: hanya butir yang ditugaskan kepadanya + antrean butir yang belum bertuan di bagiannya."""
-        pemanggil.wajib(SP, SF)
+        """Papan kerja: butir yang ditugaskan kepada pemanggil (siapa pun yang menugaskan: Dekan atau Kaprodi) + antrean butir
+        yang belum bertuan di bagiannya (Staf Prodi/Kaprodi: butir prodinya; Staf Fakultas: butir kelolaan fakultas)."""
+        pemanggil.wajib(D, K, SP, SF)
         aktif = [StatusSiklus.PERSIAPAN, StatusSiklus.BERJALAN]
         stmt = (
             select(ButirSiklus, SiklusAkreditasi)
@@ -544,7 +669,7 @@ class LayananSiklus:
         hitung = await bukti.hitung_bukti_per_butir(self.session, ids)
         prodi = {p.id: p for p in await referensi.daftar_prodi(self.session)}
         milik, antrean = [], []
-        prodi_sp = pemanggil.prodi_dari(SP)
+        prodi_sp, prodi_k = pemanggil.prodi_dari(SP), pemanggil.prodi_dari(K)
 
         def item(b: ButirSiklus, s: SiklusAkreditasi) -> dict[str, Any]:
             d = rincian.get(b.instrumen_butir_id)
@@ -569,14 +694,18 @@ class LayananSiklus:
                     antrean.append(item(b, s))
                 elif pemanggil.punya(SP) and b.pengelola == PengelolaButir.PRODI and s.prodi_id in prodi_sp:
                     antrean.append(item(b, s))
+                elif pemanggil.punya(K) and b.pengelola == PengelolaButir.PRODI and s.prodi_id in prodi_k:
+                    antrean.append(item(b, s))
         return {"ditugaskan": milik, "antrean_belum_bertuan": antrean}
 
     async def antrean_belum_ditugaskan(self, pemanggil: Pemanggil, siklus_id: UUID) -> list[dict[str, Any]]:
-        """EC-27: butir tanpa penanggung jawab, hanya terlihat Dekan."""
-        pemanggil.wajib(D)
+        """EC-27: butir tanpa penanggung jawab, terlihat Dekan dan Kaprodi prodi itu (Kaprodi hanya butir kelolaan prodi)."""
+        pemanggil.wajib(D, K)
         s = await repo.ambil_siklus(self.session, siklus_id)
+        if not pemanggil.punya(D):
+            pemanggil.wajib_kaprodi(s.prodi_id)
         return [
             {"id": b.id, "kode": b.kode, "elemen": b.elemen, "pengelola": b.pengelola}
             for b in await repo.lembar_siklus(self.session, s)
-            if b.penanggung_jawab_id is None
+            if b.penanggung_jawab_id is None and (pemanggil.punya(D) or b.pengelola == PengelolaButir.PRODI)
         ]

@@ -4,9 +4,10 @@ from datetime import date
 from decimal import Decimal
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from app.modules.ppepp.domain.entities import StatusTahapan
+from app.modules.ppepp.domain.katalog import kunci_tahun
 
 
 class Dasar(BaseModel):
@@ -30,24 +31,87 @@ class StandarPatch(Dasar):
     is_aktif: bool | None = None
 
 
+class LuaranIn(Dasar):
+    """Satu jenis luaran dan targetnya per tahun akademik, mis. ``{"2026/2027": "Tersedia"}``."""
+
+    jenis_luaran: str = Field(min_length=1, max_length=4000)
+    target: dict[str, str] = Field(default_factory=dict)
+
+    @field_validator("jenis_luaran")
+    @classmethod
+    def _rapi(cls, v: str) -> str:
+        v = v.strip()
+        if not v:
+            raise ValueError("Jenis luaran tidak boleh kosong")
+        return v
+
+    @field_validator("target")
+    @classmethod
+    def _tahun_sah(cls, v: dict[str, str]) -> dict[str, str]:
+        hasil: dict[str, str] = {}
+        for tahun, nilai in v.items():
+            kunci = kunci_tahun(tahun)
+            if kunci is None:
+                raise ValueError(f"Tahun target '{tahun}' tidak sah; gunakan format 2026/2027")
+            if nilai and nilai.strip():
+                hasil[kunci] = nilai.strip()
+        return hasil
+
+
+def _teks_atau_none(v: str | None) -> str | None:
+    return v.strip() or None if isinstance(v, str) else v
+
+
 class ButirStandarIn(Dasar):
-    nomor: str = Field(min_length=1)
+    nomor: str = Field(min_length=1, max_length=40)
     pernyataan: str = Field(min_length=3)
-    indikator: str | None = None
-    target_default: str | None = None
-    satuan: str | None = None
+    kelompok: str | None = None
+    lam_id: UUID | None = Field(default=None, description="Kosong = berlaku untuk semua prodi")
+    referensi: str | None = None
+    status_indikator: str | None = None
     is_aktif: bool = True
+    luaran: list[LuaranIn] = Field(default_factory=list)
     instrumen_butir_ids: list[UUID] = Field(default_factory=list, description="Butir instrumen LAM yang dipenuhi")
+
+    @field_validator("kelompok", "referensi", "status_indikator", mode="before")
+    @classmethod
+    def _rapi(cls, v: str | None) -> str | None:
+        return _teks_atau_none(v)
+
+    @field_validator("nomor", mode="before")
+    @classmethod
+    def _nomor(cls, v: str) -> str:
+        return v.strip() if isinstance(v, str) else v
 
 
 class ButirStandarPatch(Dasar):
-    nomor: str | None = None
-    pernyataan: str | None = None
-    indikator: str | None = None
-    target_default: str | None = None
-    satuan: str | None = None
+    nomor: str | None = Field(default=None, min_length=1, max_length=40)
+    pernyataan: str | None = Field(default=None, min_length=3)
+    kelompok: str | None = None
+    lam_id: UUID | None = None
+    referensi: str | None = None
+    status_indikator: str | None = None
     is_aktif: bool | None = None
+    luaran: list[LuaranIn] | None = Field(default=None, description="Bila diisi, menggantikan seluruh luaran butir")
     instrumen_butir_ids: list[UUID] | None = None
+
+    @field_validator("kelompok", "referensi", "status_indikator", mode="before")
+    @classmethod
+    def _rapi(cls, v: str | None) -> str | None:
+        return _teks_atau_none(v)
+
+
+class HapusButirIn(Dasar):
+    ids: list[UUID] = Field(min_length=1, max_length=500)
+
+
+class BatalkanSiklusIn(Dasar):
+    alasan: str | None = Field(default=None, max_length=500)
+
+    @field_validator("alasan")
+    @classmethod
+    def _rapi(cls, v: str | None) -> str | None:
+        return _teks_atau_none(v)
 
 
 class SiklusPpeppIn(Dasar):

@@ -4,8 +4,9 @@ import { api, ApiError } from "@/shared/api/client";
 import type { Halaman, Rec } from "@/shared/api/types";
 import { useAuth } from "@/shared/auth/AuthProvider";
 import { useAksi, useApi } from "@/shared/lib/hooks";
-import { angka, labelEnum, tanggal } from "@/shared/lib/format";
-import { Alert, Button, Card, Empty, ErrorBox, Field, FormFields, Icon, keMuatan, Modal, Muat, PageHead, Pill, Progress, StatusPill, Tabel, Tabs, validasiWajib, type DefField, type Kolom } from "@/shared/ui";
+import { angka, labelEnum } from "@/shared/lib/format";
+import { Alert, Button, Card, Empty, ErrorBox, Field, FormFields, Icon, keMuatan, Modal, Muat, PageHead, Pill, Progress, StatusPill, Tabel, Tabs, type DefField, type Kolom } from "@/shared/ui";
+import { KatalogTab, ringkasLuaran, ringkasTarget } from "./KatalogStandar";
 
 const INV = ["/siklus-ppepp", "/penetapan", "/standar-spm", "/butir-standar", "/dasbor"];
 type Tab = "penetapan" | "katalog" | "rekap";
@@ -24,10 +25,25 @@ export function PpeppPage() {
   );
 }
 
+/** Standar mutu (SPM): rujukan terbuka bagi semua peran; hanya Staf Admin Fakultas yang mengubah dan Dekan yang memvalidasi. */
+export function StandarPage() {
+  return (
+    <div className="stack">
+      <PageHead judul="Standar mutu (SPM)" sub="Butir standar beserta pernyataan isi standar, jenis luaran, dan target capaian tiap tahun akademik. Dapat dibaca semua pengguna." />
+      <KatalogTab />
+    </div>
+  );
+}
+
 function usePilihSiklus() {
   const q = useApi<Rec[]>("/siklus-ppepp");
   const [id, setId] = useState("");
-  useEffect(() => { if (!id && q.data?.length) setId(q.data[0].id); }, [q.data, id]);
+  // Pilihan bawaan: siklus terbaru yang tidak dibatalkan; berpindah sendiri bila siklus terpilih sudah dihapus.
+  // Menunggu daftar segar (bukan data lama saat refetch) agar siklus yang baru dibuat tidak langsung tergeser.
+  useEffect(() => {
+    if (q.isFetching || !q.data?.length || q.data.some((x) => x.id === id)) return;
+    setId((q.data.find((x) => x.status !== "dibatalkan") ?? q.data[0]).id);
+  }, [q.data, q.isFetching, id]);
   return { q, id, setId, siklus: q.data?.find((s) => s.id === id) };
 }
 
@@ -46,20 +62,29 @@ function PenetapanTab() {
   const s = usePilihSiklus();
   const [baru, setBaru] = useState(false);
   const [tambah, setTambah] = useState(false);
+  const [batal, setBatal] = useState(false);
+  const [hapus, setHapus] = useState(false);
   const [ubah, setUbah] = useState<Rec | null>(null);
+  const [lepas, setLepas] = useState<Rec | null>(null);
   const list = useApi<Rec[]>(s.id ? `/siklus-ppepp/${s.id}/penetapan` : null);
+  const tahunAkademik = useApi<Rec[]>("/tahun-akademik");
+  const tahunSiklus = tahunAkademik.data?.find((t) => t.id === s.siklus?.tahun_akademik_id)?.kode as string | undefined;
   const tetapkan = useAksi(() => api.post(`/siklus-ppepp/${s.id}/tetapkan`), { sukses: (r) => `${r.butir_ditetapkan} butir ditetapkan; ${r.tahapan_dibuat} tahapan dibuat`, invalidate: INV });
   const selesai = useAksi(() => api.post(`/siklus-ppepp/${s.id}/selesai`), { sukses: "Siklus PPEPP diselesaikan; hasil Peningkatan menjadi baseline siklus berikutnya", invalidate: INV });
   const dekan = punya("dekan");
+  const status = s.siklus?.status as string | undefined;
+  const dibatalkan = status === "dibatalkan";
+  const tutup = dibatalkan || status === "selesai"; // siklus selesai/dibatalkan tidak menerima perubahan butir sasaran
   const kolom: Kolom<Rec>[] = [
     { kunci: "no", judul: "Butir sasaran", render: (p) => <div><span className="butir-code">{p.nomor_butir}</span><div className="cell-sub" style={{ maxWidth: 420 }}>{p.isi}</div></div> },
     { kunci: "ind", judul: "Indikator & target", render: (p) => <div>{p.indikator}<div className="cell-sub">Target {angka(p.target_nilai, 2)} {p.target_satuan ?? ""}</div></div> },
-    { kunci: "cakupan", judul: "Cakupan", render: (p) => (p.prodi_id ? <Pill>Satu prodi</Pill> : <Pill warna="blue">Semua prodi</Pill>) },
+    { kunci: "cakupan", judul: "Cakupan", render: (p) => (p.prodi_id ? <Pill>Satu prodi</Pill> : <Pill warna="blue">{p.lam_kode ? `Semua prodi ${p.lam_kode}` : "Semua prodi"}</Pill>) },
     { kunci: "base", judul: "Baseline", num: true, render: (p) => (p.baseline_nilai !== null ? <span title={p.baseline_dari?.siklus}>{angka(p.baseline_nilai, 2)}</span> : <span className="faint">—</span>) },
     { kunci: "st", judul: "Status", render: (p) => <StatusPill status={p.status} /> },
     { kunci: "aksi", judul: "", render: (p) => (
       <div className="row" style={{ justifyContent: "flex-end" }} onClick={(e) => e.stopPropagation()}>
-        {dekan && <Button variant="ghost" size="icon" title="Ubah" onClick={() => setUbah(p)}><Icon name="edit" size={15} /></Button>}
+        {dekan && !tutup && <Button variant="ghost" size="icon" title="Ubah" onClick={() => setUbah(p)}><Icon name="edit" size={15} /></Button>}
+        {dekan && !tutup && p.status === "draf" && <Button variant="ghost" size="icon" title="Hapus butir sasaran" onClick={() => setLepas(p)}><Icon name="trash" size={15} /></Button>}
         {p.status === "ditetapkan" && <Link className="btn btn--ghost btn--sm" to={`/ppepp/penetapan/${p.id}`}>Tahapan <Icon name="chevronRight" size={13} /></Link>}
       </div>
     ) },
@@ -70,20 +95,92 @@ function PenetapanTab() {
         <PilihSiklusPpepp s={s} />
         <span className="spacer" />
         {dekan && <Button variant="ghost" onClick={() => setBaru(true)}><Icon name="plus" size={15} /> Siklus PPEPP baru</Button>}
-        {dekan && s.id && <Button variant="primary" onClick={() => setTambah(true)}><Icon name="plus" size={15} /> Butir sasaran</Button>}
-        {dekan && s.siklus && list.data?.some((p) => p.status === "draf") && <Button variant="lime" onClick={() => tetapkan.mutate()} disabled={tetapkan.isPending}>Tetapkan resmi (P1)</Button>}
-        {dekan && s.siklus && s.siklus.status !== "selesai" && s.siklus.status !== "draf" && <Button variant="ghost" onClick={() => selesai.mutate()}>Selesaikan siklus</Button>}
+        {dekan && s.id && !tutup && <Button variant="primary" onClick={() => setTambah(true)}><Icon name="plus" size={15} /> Butir sasaran</Button>}
+        {dekan && s.siklus && !tutup && list.data?.some((p) => p.status === "draf") && <Button variant="lime" onClick={() => tetapkan.mutate()} disabled={tetapkan.isPending}>Tetapkan resmi (P1)</Button>}
+        {dekan && s.siklus && !tutup && s.siklus.status !== "draf" && <Button variant="ghost" onClick={() => selesai.mutate()}>Selesaikan siklus</Button>}
+        {dekan && s.siklus && !tutup && <Button variant="ghost" onClick={() => setBatal(true)}>Batalkan siklus</Button>}
+        {dekan && s.siklus && <Button variant="danger" onClick={() => setHapus(true)}><Icon name="trash" size={15} /> Hapus siklus</Button>}
       </div>
+      {dibatalkan && <Alert jenis="warn" judul="Siklus ini dibatalkan">Datanya tersimpan sebagai arsip, tetapi tidak dapat diubah, tidak tampil di dasbor, dan tidak menjadi baseline siklus berikutnya. Hapus siklus bila tidak diperlukan lagi.</Alert>}
       {s.q.isLoading ? null : !s.q.data?.length ? (
         <Card><Empty judul="Belum ada siklus PPEPP" ikon="target">{dekan ? "Buat siklus PPEPP, lalu pilih butir sasaran dari katalog Standar SPM yang sudah divalidasi." : "Menunggu Dekan menetapkan butir sasaran."}</Empty></Card>
       ) : (
         <Muat q={list}>{(d) => (d.length ? <Tabel kolom={kolom} baris={d} id={(p) => p.id} onKlik={(p) => p.status === "ditetapkan" && nav(`/ppepp/penetapan/${p.id}`)} /> : <Card><Empty judul="Belum ada butir sasaran" ikon="target" /></Card>)}</Muat>
       )}
       {tetapkan.error && <ErrorBox error={tetapkan.error} />}
+      {batal && s.siklus && <BatalkanSiklusModal siklus={s.siklus} onTutup={() => setBatal(false)} />}
+      {hapus && s.siklus && <HapusSiklusModal siklus={s.siklus} onTutup={() => setHapus(false)} />}
       {baru && <SiklusPpeppModal onTutup={() => setBaru(false)} onSelesai={(x) => { setBaru(false); s.setId(x.id); }} />}
-      {tambah && s.id && <PenetapanModal siklusId={s.id} onTutup={() => setTambah(false)} />}
+      {tambah && s.id && <PenetapanModal siklusId={s.id} tahunKode={tahunSiklus} onTutup={() => setTambah(false)} />}
       {ubah && <PenetapanModal siklusId={s.id} awal={ubah} onTutup={() => setUbah(null)} />}
+      {lepas && <HapusButirModal butir={lepas} onTutup={() => setLepas(null)} />}
     </div>
+  );
+}
+
+function HapusButirModal({ butir, onTutup }: { butir: Rec; onTutup: () => void }) {
+  const hapus = useAksi(() => api.del(`/penetapan/${butir.id}`), { sukses: "Butir sasaran dihapus", invalidate: INV, onSuccess: onTutup });
+  return (
+    <Modal judul="Hapus butir sasaran?" onTutup={onTutup} footer={<><Button variant="ghost" onClick={onTutup}>Kembali</Button><Button variant="danger" disabled={hapus.isPending} onClick={() => hapus.mutate()}>{hapus.isPending && <span className="spinner" />} Hapus butir</Button></>}>
+      <div className="stack">
+        <p><span className="butir-code">{butir.nomor_butir}</span> — {butir.indikator}</p>
+        <Alert jenis="warn">Butir ini dikeluarkan dari siklus sebelum ditetapkan dan tidak akan diteruskan ke prodi. Anda dapat memilihnya lagi dari katalog bila perlu. Tindakan dicatat di log audit.</Alert>
+        {hapus.error && <ErrorBox error={hapus.error} />}
+      </div>
+    </Modal>
+  );
+}
+
+function BatalkanSiklusModal({ siklus, onTutup }: { siklus: Rec; onTutup: () => void }) {
+  const [alasan, setAlasan] = useState("");
+  const batal = useAksi(() => api.post(`/siklus-ppepp/${siklus.id}/batalkan`, alasan.trim() ? { alasan: alasan.trim() } : {}), {
+    sukses: "Siklus PPEPP dibatalkan", invalidate: INV, onSuccess: onTutup,
+  });
+  return (
+    <Modal judul="Batalkan siklus PPEPP?" onTutup={onTutup} footer={<><Button variant="ghost" onClick={onTutup}>Kembali</Button><Button variant="danger" disabled={batal.isPending} onClick={() => batal.mutate()}>{batal.isPending && <span className="spinner" />} Batalkan siklus</Button></>}>
+      <div className="stack">
+        <p><strong>{siklus.nama}</strong> — {labelEnum(siklus.status)}</p>
+        <Alert jenis="warn">Siklus yang dibatalkan tidak dapat diubah lagi: butir sasaran dan isian tahapan prodi terkunci, siklus tidak tampil di dasbor, dan hasilnya tidak menjadi baseline siklus berikutnya. Datanya tetap tersimpan sebagai arsip dan dapat dihapus kemudian. Tindakan dicatat di log audit.</Alert>
+        <Field label="Alasan (opsional)"><textarea rows={3} maxLength={500} value={alasan} onChange={(e) => setAlasan(e.target.value)} placeholder="Mis. salah memilih tahun akademik" /></Field>
+        {batal.error && <ErrorBox error={batal.error} />}
+      </div>
+    </Modal>
+  );
+}
+
+function HapusSiklusModal({ siklus, onTutup }: { siklus: Rec; onTutup: () => void }) {
+  const q = useApi<Rec>(`/siklus-ppepp/${siklus.id}/dampak`);
+  const [ketik, setKetik] = useState("");
+  const d = q.data;
+  const hapus = useAksi(() => api.del(`/siklus-ppepp/${siklus.id}`, d?.perlu_konfirmasi ? { dengan_isian: "true" } : undefined), {
+    sukses: "Siklus PPEPP dihapus", invalidate: INV, onSuccess: onTutup,
+  });
+  const cocok = !d?.perlu_konfirmasi || ketik.trim() === String(siklus.nama);
+  return (
+    <Modal judul="Hapus siklus PPEPP?" onTutup={onTutup} footer={<><Button variant="ghost" onClick={onTutup}>Batal</Button><Button variant="danger" disabled={!d || !cocok || hapus.isPending} onClick={() => hapus.mutate()}>{hapus.isPending && <span className="spinner" />} Hapus siklus</Button></>}>
+      <Muat q={q}>
+        {(x) => (
+          <div className="stack">
+            <p><strong>{siklus.nama}</strong> — {labelEnum(siklus.status)}</p>
+            <Alert jenis="warn">Siklus beserta butir sasaran, tahapan P2–P5, dan tautan buktinya dihapus permanen (kecuali dikembalikan dari backup). Berkas bukti di pustaka tidak ikut terhapus. Tindakan dicatat di log audit.</Alert>
+            <ul className="reasons">
+              <li>{x.penetapan} butir sasaran ({x.penetapan_ditetapkan} sudah ditetapkan)</li>
+              <li>{x.tahapan} tahapan ({x.tahapan_terisi} sudah diisi prodi)</li>
+              <li>{x.bukti_tertaut} bukti tertaut pada tahapan</li>
+            </ul>
+            {x.baseline_terpakai > 0 && (
+              <Alert jenis="info">{x.baseline_terpakai} butir sasaran di siklus {x.siklus_turunan.map((t: Rec) => t.nama).join(", ")} memakai hasil siklus ini sebagai baseline; nilai baseline itu akan dilepas.</Alert>
+            )}
+            {x.perlu_konfirmasi && (
+              <Field label={`Ketik ${siklus.nama} untuk menyetujui penghapusan`}>
+                <input value={ketik} onChange={(e) => setKetik(e.target.value)} placeholder={String(siklus.nama)} autoComplete="off" />
+              </Field>
+            )}
+            {hapus.error && <ErrorBox error={hapus.error} />}
+          </div>
+        )}
+      </Muat>
+    </Modal>
   );
 }
 
@@ -107,17 +204,19 @@ function SiklusPpeppModal({ onTutup, onSelesai }: { onTutup: () => void; onSeles
   );
 }
 
-function PenetapanModal({ siklusId, awal, onTutup }: { siklusId: string; awal?: Rec; onTutup: () => void }) {
+function PenetapanModal({ siklusId, awal, tahunKode, onTutup }: { siklusId: string; awal?: Rec; tahunKode?: string; onTutup: () => void }) {
   const katalog = useApi<Rec[]>("/standar-spm");
   const prodi = useApi<Rec[]>("/prodi");
   const [butirId, setButirId] = useState<string>(awal?.butir_standar_id ?? "");
   const [f, setF] = useState<Rec>(awal ? { ...awal } : { prodi_id: "", nomor_butir: "", isi: "", indikator: "", target_nilai: "", target_satuan: "", target_deskripsi: "" });
   const set = (k: string, v: any) => setF((x) => ({ ...x, [k]: v }));
   const semuaButir = (katalog.data ?? []).filter((s) => s.divalidasi_pada && s.is_aktif).flatMap((s) => s.butir.filter((b: Rec) => b.is_aktif).map((b: Rec) => ({ ...b, standar: s.nama })));
+  const prodiOpsiLam = (b?: Rec) => (prodi.data ?? []).filter((p) => !b?.lam || p.lam_id === b.lam.id);
+  const butirDipilih = semuaButir.find((x) => x.id === butirId);
   const pilih = (id: string) => {
     setButirId(id);
     const b = semuaButir.find((x) => x.id === id);
-    if (b) setF((x) => ({ ...x, nomor_butir: b.nomor, isi: b.pernyataan, indikator: b.indikator ?? "", target_satuan: b.satuan ?? "", target_nilai: x.target_nilai || (b.target_default && !isNaN(Number(b.target_default)) ? b.target_default : "") }));
+    if (b) setF((x) => ({ ...x, prodi_id: b.lam && prodiOpsiLam(b).every((p: Rec) => p.id !== x.prodi_id) ? "" : x.prodi_id, nomor_butir: b.nomor, isi: b.pernyataan, indikator: ringkasLuaran(b), target_deskripsi: ringkasTarget(b, tahunKode) }));
   };
   const simpan = useAksi(() => {
     const badan = { nomor_butir: f.nomor_butir, isi: f.isi, indikator: f.indikator, target_nilai: f.target_nilai === "" || f.target_nilai === null ? null : Number(f.target_nilai), target_satuan: f.target_satuan || null, target_deskripsi: f.target_deskripsi || null };
@@ -128,9 +227,9 @@ function PenetapanModal({ siklusId, awal, onTutup }: { siklusId: string; awal?: 
       {!awal && (
         <>
           <Field label="Butir standar dari katalog SPM" wajib bantuan="Hanya standar yang sudah divalidasi Dekan yang dapat dipilih.">
-            <select value={butirId} onChange={(e) => pilih(e.target.value)}><option value="">— pilih butir standar —</option>{semuaButir.map((b) => <option key={b.id} value={b.id}>{b.nomor} — {b.pernyataan.slice(0, 80)} ({b.standar})</option>)}</select>
+            <select value={butirId} onChange={(e) => pilih(e.target.value)}><option value="">— pilih butir standar —</option>{semuaButir.map((b) => <option key={b.id} value={b.id}>{b.nomor}{b.lam ? ` [${b.lam.kode}]` : ""} — {b.pernyataan.slice(0, 80)} ({b.standar})</option>)}</select>
           </Field>
-          <Field label="Berlaku untuk"><select value={f.prodi_id} onChange={(e) => set("prodi_id", e.target.value)}><option value="">Semua prodi (kerangka seragam)</option>{prodi.data?.map((p) => <option key={p.id} value={p.id}>{p.nama} saja</option>)}</select></Field>
+          <Field label="Berlaku untuk" bantuan={butirDipilih?.lam ? `Butir ini khusus prodi ${butirDipilih.lam.kode}; prodi ber-LAM lain tidak menerimanya.` : undefined}><select value={f.prodi_id} onChange={(e) => set("prodi_id", e.target.value)}><option value="">{butirDipilih?.lam ? `Semua prodi ${butirDipilih.lam.kode}` : "Semua prodi (kerangka seragam)"}</option>{prodiOpsiLam(butirDipilih).map((p) => <option key={p.id} value={p.id}>{p.nama} saja</option>)}</select></Field>
         </>
       )}
       <div className="form-grid">
@@ -141,78 +240,6 @@ function PenetapanModal({ siklusId, awal, onTutup }: { siklusId: string; awal?: 
         <Field label="Target (angka)"><input type="number" step="any" value={f.target_nilai ?? ""} onChange={(e) => set("target_nilai", e.target.value)} /></Field>
         <Field label="Deskripsi target"><input value={f.target_deskripsi ?? ""} onChange={(e) => set("target_deskripsi", e.target.value)} /></Field>
       </div>
-      {simpan.error && <ErrorBox error={simpan.error} />}
-    </Modal>
-  );
-}
-
-/* ------------------------------------------------------------------ katalog SPM */
-function KatalogTab() {
-  const { punya } = useAuth();
-  const q = useApi<Rec[]>("/standar-spm");
-  const [standar, setStandar] = useState(false);
-  const [butir, setButir] = useState<Rec | null>(null);
-  const validasi = useAksi((id: string) => api.post(`/standar-spm/${id}/validasi`), { sukses: "Standar divalidasi", invalidate: INV });
-  return (
-    <div className="stack">
-      <div className="toolbar"><span className="spacer" />{punya("staf_fakultas") && <Button onClick={() => setStandar(true)}><Icon name="plus" size={15} /> Standar baru</Button>}</div>
-      <Alert jenis="info">Katalog dikelola Staf Admin Fakultas dari dokumen Satuan Penjaminan Mutu dan divalidasi Dekan. Mengubah katalog mencabut validasinya.</Alert>
-      <Muat q={q}>
-        {(d) => d.length === 0 ? <Card><Empty judul="Katalog masih kosong" ikon="book" /></Card> : (
-          <div className="stack">
-            {d.map((s) => (
-              <Card key={s.id} judul={<>{s.kode} — {s.nama}</>} sub={`${s.kategori ?? "—"} · ${s.dokumen_sumber ?? "dokumen sumber belum dicatat"}`} aksi={
-                <>
-                  {s.divalidasi_pada ? <Pill warna="lime" dot>Divalidasi {tanggal(s.divalidasi_pada)}</Pill> : <Pill warna="amber" dot>Belum divalidasi</Pill>}
-                  {punya("dekan") && !s.divalidasi_pada && <Button size="sm" variant="lime" onClick={() => validasi.mutate(s.id)}>Validasi</Button>}
-                  {punya("staf_fakultas") && <Button size="sm" variant="ghost" onClick={() => setButir(s)}><Icon name="plus" size={14} /> Butir</Button>}
-                </>
-              }>
-                {s.butir.length === 0 ? <div className="muted">Belum ada butir.</div> : (
-                  <div className="stack stack--sm">{s.butir.map((b: Rec) => (
-                    <div key={b.id} className="source-card"><span className="butir-code">{b.nomor}</span> {b.pernyataan}
-                      <div className="cell-sub">Indikator: {b.indikator ?? "—"} · target bawaan {b.target_default ?? "—"} {b.satuan ?? ""}</div></div>
-                  ))}</div>
-                )}
-              </Card>
-            ))}
-          </div>
-        )}
-      </Muat>
-      {standar && <StandarModal onTutup={() => setStandar(false)} />}
-      {butir && <ButirStandarModal standar={butir} onTutup={() => setButir(null)} />}
-    </div>
-  );
-}
-
-const DEF_STANDAR: DefField[] = [
-  { nama: "kode", label: "Kode", wajib: true }, { nama: "nama", label: "Nama standar", wajib: true }, { nama: "kategori", label: "Kategori" }, { nama: "versi", label: "Versi" },
-  { nama: "dokumen_sumber", label: "Dokumen sumber (SPM)", span2: true },
-];
-const DEF_BUTIR_STANDAR: DefField[] = [
-  { nama: "nomor", label: "Nomor butir", wajib: true }, { nama: "satuan", label: "Satuan" }, { nama: "pernyataan", label: "Pernyataan standar", jenis: "teksArea", wajib: true },
-  { nama: "indikator", label: "Indikator", span2: true }, { nama: "target_default", label: "Target bawaan" },
-];
-
-function StandarModal({ onTutup }: { onTutup: () => void }) {
-  const [n, setN] = useState<Rec>({});
-  const [g, setG] = useState<Record<string, string>>({});
-  const simpan = useAksi(() => api.post("/standar-spm", keMuatan(DEF_STANDAR, n)), { sukses: "Standar dibuat", invalidate: INV, onSuccess: onTutup });
-  return (
-    <Modal judul="Standar SPM baru" onTutup={onTutup} footer={<><Button variant="ghost" onClick={onTutup}>Batal</Button><Button onClick={() => { const e = validasiWajib(DEF_STANDAR, n); setG(e); if (!Object.keys(e).length) simpan.mutate(); }}>Simpan</Button></>}>
-      <FormFields def={DEF_STANDAR} nilai={n} onUbah={(k, v) => setN({ ...n, [k]: v })} galat={g} />
-      {simpan.error && <ErrorBox error={simpan.error} />}
-    </Modal>
-  );
-}
-
-function ButirStandarModal({ standar, onTutup }: { standar: Rec; onTutup: () => void }) {
-  const [n, setN] = useState<Rec>({});
-  const [g, setG] = useState<Record<string, string>>({});
-  const simpan = useAksi(() => api.post(`/standar-spm/${standar.id}/butir`, { ...keMuatan(DEF_BUTIR_STANDAR, n), instrumen_butir_ids: [] }), { sukses: "Butir standar ditambahkan", invalidate: INV, onSuccess: onTutup });
-  return (
-    <Modal judul={`Butir untuk ${standar.kode}`} onTutup={onTutup} footer={<><Button variant="ghost" onClick={onTutup}>Batal</Button><Button onClick={() => { const e = validasiWajib(DEF_BUTIR_STANDAR, n); setG(e); if (!Object.keys(e).length) simpan.mutate(); }}>Simpan</Button></>}>
-      <FormFields def={DEF_BUTIR_STANDAR} nilai={n} onUbah={(k, v) => setN({ ...n, [k]: v })} galat={g} />
       {simpan.error && <ErrorBox error={simpan.error} />}
     </Modal>
   );
@@ -268,16 +295,18 @@ export function TahapanPage() {
       <Muat q={q}>
         {(d) => {
           const p = d.penetapan;
+          const siklusTutup = d.siklus?.status === "selesai" || d.siklus?.status === "dibatalkan";
           const per: Record<string, Rec> = Object.fromEntries(d.tahapan.filter((t: Rec) => t.prodi_id === prodi).map((t: Rec) => [t.tahap, t]));
           return (
             <>
+              {siklusTutup && <Alert jenis="warn" judul={`Siklus ${d.siklus.nama} ${d.siklus.status === "selesai" ? "sudah selesai" : "dibatalkan"}`}>Isian tahapan hanya dapat dibaca.</Alert>}
               <Card aksen="blue" judul={<><span className="butir-code">{p.nomor_butir}</span> — P1 Penetapan</>} sub="Dibaca saja bagi prodi">
                 <p style={{ marginBottom: "0.8rem" }}>{p.isi}</p>
                 <div className="chips"><Pill warna="blue">Indikator: {p.indikator}</Pill><Pill warna="lime">Target {angka(p.target_nilai, 2)} {p.target_satuan ?? ""}</Pill>{p.baseline_nilai !== null && <Pill>Baseline {angka(p.baseline_nilai, 2)}</Pill>}</div>
               </Card>
               <div className="phases">{URUTAN.map((t) => <div key={t} className={`phase ${per[t]?.status === "selesai" ? "phase--done" : per[t]?.status === "berjalan" ? "phase--run" : ""}`}><b>{JUDUL[t]}</b><StatusPill status={per[t]?.status} /></div>)}<div className="phase phase--lock"><b>P1 · Penetapan</b><span className="muted">oleh Dekan</span></div></div>
               <div className="grid grid--2" style={{ alignItems: "start" }}>
-                {URUTAN.map((t) => per[t] ? <FormTahap key={`${t}-${per[t].row_version}`} penetapanId={id!} prodiId={prodi} tahap={t} data={per[t]} target={p.target_nilai} bisa={punya("kaprodi", "staf_prodi", "staf_fakultas") && (aktif?.prodi?.id === prodi || punya("staf_fakultas"))} /> : null)}
+                {URUTAN.map((t) => per[t] ? <FormTahap key={`${t}-${per[t].row_version}`} penetapanId={id!} prodiId={prodi} tahap={t} data={per[t]} target={p.target_nilai} bisa={!siklusTutup && punya("kaprodi", "staf_prodi", "staf_fakultas") && (aktif?.prodi?.id === prodi || punya("staf_fakultas"))} /> : null)}
               </div>
             </>
           );

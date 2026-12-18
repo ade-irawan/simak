@@ -25,6 +25,22 @@ class AfiliasiIn(Dasar):
     sks_diampu: Decimal | None = Field(default=None, ge=0)
 
 
+class SalinPenugasanIn(Dasar):
+    """Menyalin penugasan dosen dari satu tahun akademik ke tahun lain, tanpa mengetik ulang dosen yang sama."""
+
+    dari_tahun_id: UUID
+    ke_tahun_id: UUID
+    prodi_id: UUID | None = Field(default=None, description="Kosong = semua prodi yang boleh ditulis pemanggil")
+    hanya_aktif: bool = Field(default=True, description="Lewati dosen yang sudah ditandai tidak aktif")
+    pratinjau: bool = Field(default=False, description="True = hitung saja, tanpa menyimpan")
+
+    @model_validator(mode="after")
+    def _beda_tahun(self) -> SalinPenugasanIn:
+        if self.dari_tahun_id == self.ke_tahun_id:
+            raise ValueError("Tahun asal dan tahun tujuan harus berbeda.")
+        return self
+
+
 class DosenIn(Dasar):
     nidn: str | None = None
     nuptk: str | None = None

@@ -12,7 +12,13 @@ cfg = get_settings()
 celery = Celery(
     "simak",
     broker=cfg.redis_url,
-    include=["app.worker.tasks.dokumen", "app.worker.tasks.llm", "app.worker.tasks.periodik", "app.worker.tasks.surel"],
+    include=[
+        "app.worker.tasks.dokumen",
+        "app.worker.tasks.llm",
+        "app.worker.tasks.pemeliharaan",
+        "app.worker.tasks.periodik",
+        "app.worker.tasks.surel",
+    ],
 )
 celery.conf.update(
     task_default_queue="default",

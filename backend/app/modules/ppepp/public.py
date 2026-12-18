@@ -10,7 +10,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.modules.instrumen.public import AturanPemetaan
 from app.modules.ppepp.domain.entities import StatusPenetapan, StatusSiklusPpepp, StatusTahapan
-from app.modules.ppepp.infrastructure.models import PenetapanButir, SiklusPpepp, TahapanPpepp
+from app.modules.ppepp.infrastructure.models import ButirStandarSpm, PenetapanButir, SiklusPpepp, TahapanPpepp
+from app.modules.referensi import public as referensi
 
 __all__ = ["PenetapanButir", "SiklusPpepp", "TahapanPpepp", "ambil_tahapan_terpetakan", "rekap", "ringkasan_prodi"]
 
@@ -26,14 +27,17 @@ async def ringkasan_prodi(session: AsyncSession, prodi_id: UUID) -> dict[str, in
     ).scalar_one_or_none()
     if siklus is None:
         return {"butir_sasaran": 0, "tahap_selesai": 0, "tahap_total": 0}
+    lam_prodi = (await referensi.ambil_prodi(session, prodi_id)).lam_id
     sasaran = (
         await session.execute(
             select(func.count())
             .select_from(PenetapanButir)
+            .join(ButirStandarSpm, ButirStandarSpm.id == PenetapanButir.butir_standar_id)
             .where(
                 PenetapanButir.siklus_ppepp_id == siklus,
                 PenetapanButir.status == StatusPenetapan.DITETAPKAN,
-                (PenetapanButir.prodi_id == prodi_id) | PenetapanButir.prodi_id.is_(None),
+                (PenetapanButir.prodi_id == prodi_id)
+                | (PenetapanButir.prodi_id.is_(None) & (ButirStandarSpm.lam_id.is_(None) | (ButirStandarSpm.lam_id == lam_prodi))),
             )
         )
     ).scalar_one()
@@ -59,7 +63,7 @@ async def ambil_tahapan_terpetakan(
         select(TahapanPpepp, PenetapanButir.nomor_butir)
         .join(PenetapanButir, PenetapanButir.id == TahapanPpepp.penetapan_butir_id)
         .join(SiklusPpepp, SiklusPpepp.id == PenetapanButir.siklus_ppepp_id)
-        .where(TahapanPpepp.prodi_id == prodi_id)
+        .where(TahapanPpepp.prodi_id == prodi_id, SiklusPpepp.status != StatusSiklusPpepp.DIBATALKAN)
     )
     if aturan.aturan.get("batasi_tahun", True) and tahun_ids:
         stmt = stmt.where(SiklusPpepp.tahun_akademik_id.in_(tahun_ids))

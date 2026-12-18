@@ -4,7 +4,8 @@ from datetime import date, datetime
 from decimal import Decimal
 from uuid import UUID
 
-from sqlalchemy import Boolean, Date, ForeignKey, Numeric, Text, UniqueConstraint, text
+from sqlalchemy import Boolean, Date, ForeignKey, Integer, Numeric, Text, UniqueConstraint, text
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.core.database import Base, Berversi, PkUuid, Stempel, pg_enum
@@ -30,11 +31,25 @@ class ButirStandarSpm(PkUuid, Stempel, Base):
     standar_id: Mapped[UUID] = mapped_column(ForeignKey("standar_spm.id", ondelete="CASCADE"))
     nomor: Mapped[str] = mapped_column(Text)
     pernyataan: Mapped[str] = mapped_column(Text)
-    indikator: Mapped[str | None] = mapped_column(Text)
-    target_default: Mapped[str | None] = mapped_column(Text)
-    satuan: Mapped[str | None] = mapped_column(Text)
+    kelompok: Mapped[str | None] = mapped_column(Text)
+    lam_id: Mapped[UUID | None] = mapped_column(ForeignKey("lam.id"))
+    """Kosong = berlaku untuk semua prodi; terisi = hanya prodi yang memakai LAM tersebut."""
+    referensi: Mapped[str | None] = mapped_column(Text)
+    status_indikator: Mapped[str | None] = mapped_column(Text)
     is_aktif: Mapped[bool] = mapped_column(Boolean, server_default=text("true"))
+    # Kolom lama ``indikator``, ``target_default``, ``satuan`` masih ada di basis data tetapi tidak dipetakan lagi
+    # (isinya sudah disalin ke LuaranButirSpm oleh migrasi 0003).
     __table_args__ = (UniqueConstraint("standar_id", "nomor"),)
+
+
+class LuaranButirSpm(PkUuid, Stempel, Base):
+    """Satu jenis luaran sebuah butir beserta targetnya per tahun akademik: ``{"2026/2027": "Tersedia", ...}``."""
+
+    __tablename__ = "luaran_butir_spm"
+    butir_standar_id: Mapped[UUID] = mapped_column(ForeignKey("butir_standar_spm.id", ondelete="CASCADE"))
+    urutan: Mapped[int] = mapped_column(Integer, server_default=text("1"))
+    jenis_luaran: Mapped[str] = mapped_column(Text)
+    target: Mapped[dict[str, str]] = mapped_column(JSONB, server_default=text("'{}'::jsonb"))
 
 
 class ButirStandarInstrumen(Base):

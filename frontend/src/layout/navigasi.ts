@@ -22,7 +22,7 @@ export const NAVIGASI: GrupNav[] = [
     judul: "Pemantauan",
     item: [
       { to: "/", label: "Beranda", ikon: "home", peran: ["dekan", "kaprodi", "staf_prodi", "staf_fakultas", "asesor", "admin_it"] },
-      { to: "/papan-kerja", label: "Papan kerja saya", ikon: "clipboard", peran: ["staf_prodi", "staf_fakultas"] },
+      { to: "/papan-kerja", label: "Papan kerja saya", ikon: "clipboard", peran: ["dekan", "kaprodi", "staf_prodi", "staf_fakultas"] },
       { to: "/analisis", label: "Gap & benchmarking", ikon: "compare", peran: ["dekan"] },
     ],
   },
@@ -30,6 +30,7 @@ export const NAVIGASI: GrupNav[] = [
     judul: "Akreditasi",
     item: [
       { to: "/siklus", label: "Siklus & butir", ikon: "layers", peran: SEMUA_KONTEN, awalan: true },
+      { to: "/standar", label: "Standar mutu (SPM)", ikon: "book", peran: ["dekan", "kaprodi", "staf_prodi", "staf_fakultas", "asesor", "admin_it"] },
       { to: "/ppepp", label: "Penjaminan mutu (PPEPP)", ikon: "target", peran: SEMUA_KONTEN, awalan: true },
       { to: "/usulan-asesor", label: "Usulan asesor", ikon: "user", peran: ["kaprodi"] },
       { to: "/asesmen", label: "Telaah asesmen", ikon: "eye", peran: ["asesor"], awalan: true },
@@ -61,6 +62,7 @@ export const NAVIGASI: GrupNav[] = [
     judul: "Konfigurasi",
     item: [
       { to: "/instrumen", label: "Instrumen & pemetaan", ikon: "database", peran: ["dekan", "staf_fakultas", "kaprodi", "staf_prodi"], awalan: true },
+      { to: "/tahun-akademik", label: "Tahun akademik", ikon: "calendar", peran: ["dekan", "staf_fakultas"] },
       { to: "/llm", label: "Generator LED (LLM)", ikon: "sparkles", peran: ["dekan", "staf_fakultas"] },
     ],
   },
@@ -69,6 +71,7 @@ export const NAVIGASI: GrupNav[] = [
     item: [
       { to: "/pengguna", label: "Akun & penugasan", ikon: "users", peran: ["dekan", "admin_it"], awalan: true },
       { to: "/audit", label: "Log audit", ikon: "history", peran: ["dekan", "admin_it"] },
+      { to: "/backup", label: "Backup & pemulihan", ikon: "database", peran: ["admin_it"] },
       { to: "/pengaturan", label: "Pengaturan sistem", ikon: "settings", peran: ["admin_it"] },
     ],
   },

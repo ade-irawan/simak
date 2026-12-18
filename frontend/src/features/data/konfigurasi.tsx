@@ -5,7 +5,7 @@ import { Pill, StatusPill, type DefField, type Kolom } from "@/shared/ui";
 
 /** Opsi dinamis yang dibutuhkan formulir (dimuat sekali oleh halaman). */
 export interface Opsi {
-  tahun: { nilai: string; label: string }[];
+  tahun: { nilai: string; label: string; aktif?: boolean }[];
   prodi: { nilai: string; label: string }[];
   dosen: { nilai: string; label: string }[];
 }
@@ -37,6 +37,24 @@ const judulCell = (judul: string, sub?: ReactNode): ReactNode => (
     {sub && <div className="cell-sub">{sub}</div>}
   </div>
 );
+/** Penugasan dosen per prodi dan tahun akademik. `_penugasan` disusun halaman (kode prodi → kode tahun terurut); `_tahunDipilih` = saringan tahun. */
+const penugasanCell = (r: Rec): ReactNode => {
+  const grup: { kode: string; tahun: string[]; ket: string }[] = r._penugasan ?? [];
+  if (!grup.length) return <Pill>UPPS</Pill>;
+  return (
+    <div className="stack stack--sm">
+      {grup.map((g) => {
+        const sisa = g.tahun.length > 4 ? g.tahun.length - 4 : 0;
+        return (
+          <div key={g.kode}>
+            <Pill>{g.kode}</Pill>{" "}
+            <span className="cell-sub">{g.ket || `${sisa ? `+${sisa} tahun · ` : ""}${g.tahun.slice(-4).join(" · ")}`}</span>
+          </div>
+        );
+      })}
+    </div>
+  );
+};
 const kolomStatus: Kolom<Rec> = { kunci: "status_data", judul: "Verifikasi", render: (r) => <StatusPill status={r.status_data} /> };
 
 const pilihan = (...v: string[]) => v.map((x) => ({ nilai: x, label: x.replace(/_/g, " ").replace(/^./, (c) => c.toUpperCase()) }));
@@ -51,9 +69,10 @@ const angkaField = (nama: string, label: string, extra: Partial<DefField> = {}):
 
 export const SUMBER_DATA: Record<string, SumberCfg> = {
   dosen: {
-    path: "dosen", judul: "Dosen", sub: "Data dosen bersifat bersama lintas prodi; kontribusinya dihitung proporsional (tanpa hitung ganda).", pengikat: "afiliasi",
-    bersarang: ["afiliasi"], kolomImpor: "nama, pendidikan_tertinggi, status_kepegawaian, nidn, nuptk, jabatan_akademik, email",
-    petunjukImpor: "Impor dosen tanpa afiliasi hanya untuk Staf Fakultas; afiliasi prodi diatur dari formulir dosen.",
+    path: "dosen", judul: "Dosen", tahun: true, pengikat: "afiliasi",
+    sub: "Seorang dosen dicatat sekali; penugasannya dicatat per tahun akademik, jadi jumlah dosen dapat berbeda tiap tahun. Dosen lintas prodi dihitung proporsional (tanpa hitung ganda). Pilih tahun untuk melihat dosen yang bertugas pada tahun itu.",
+    bersarang: ["afiliasi"], kolomImpor: "nama, pendidikan_tertinggi, status_kepegawaian, nidn, nuptk, jabatan_akademik, email, prodi_kode, tahun_akademik, jenis_penugasan, proporsi_beban, sks_diampu",
+    petunjukImpor: "Satu baris = satu dosen pada satu prodi di satu tahun akademik. Untuk tahun lain, tulis dosen yang sama lagi dengan NIDN/NUPTK yang sama: ia dikenali dan hanya penugasannya yang ditambah (data pribadinya tidak diubah). Kolom penugasan boleh kosong semua, tetapi dosen tanpa penugasan hanya dapat diimpor Staf Fakultas.",
     awal: () => ({ pendidikan_tertinggi: "s3", status_kepegawaian: "tetap", is_aktif: true, afiliasi: [] }),
     def: () => [
       { nama: "nama", label: "Nama", wajib: true }, { nama: "nidn", label: "NIDN" }, { nama: "nuptk", label: "NUPTK" }, { nama: "email", label: "Surel", jenis: "email" },
@@ -67,7 +86,7 @@ export const SUMBER_DATA: Record<string, SumberCfg> = {
     kolom: [
       { kunci: "nama", judul: "Dosen", render: (r) => judulCell(`${r.gelar_depan ?? ""} ${r.nama}${r.gelar_belakang ? `, ${r.gelar_belakang}` : ""}`.trim(), `NIDN ${r.nidn ?? "—"}`) },
       { kunci: "jab", judul: "Jabatan / pendidikan", render: (r) => <span>{(r.jabatan_akademik ?? "—").replace(/_/g, " ")}<div className="cell-sub">{String(r.pendidikan_tertinggi).toUpperCase()} · {r.status_kepegawaian.replace(/_/g, " ")}</div></span> },
-      { kunci: "prodi", judul: "Afiliasi", render: prodiCell }, kolomStatus,
+      { kunci: "penugasan", judul: "Penugasan (prodi · tahun akademik)", render: penugasanCell }, kolomStatus,
     ],
     filter: [{ nama: "status_kepegawaian", label: "Status", pilihan: pilihan("tetap", "tidak_tetap", "praktisi") }],
   },
@@ -97,7 +116,7 @@ export const SUMBER_DATA: Record<string, SumberCfg> = {
     ],
   },
   kurikulum: {
-    path: "kurikulum", judul: "Kurikulum", sub: "Kurikulum prodi beserta mata kuliah (dikelola dari rincian kurikulum).", pengikat: "langsung",
+    path: "kurikulum", judul: "Kurikulum", sub: "Kurikulum prodi. Mata kuliah, SKS, dan kelengkapan RPS diisi lewat tombol “Mata kuliah” pada tiap kurikulum; angkanya menjadi grafik pemantauan.", pengikat: "langsung",
     kolomImpor: "prodi_kode, nama, tahun_berlaku, is_aktif",
     awal: () => ({ is_aktif: true, tahun_berlaku: new Date().getFullYear() }),
     def: (o, s) => [prodiField(o, s), { nama: "nama", label: "Nama kurikulum", wajib: true }, angkaField("tahun_berlaku", "Tahun berlaku", { wajib: true, langkah: "1", min: 1950, max: 2100 }), { nama: "is_aktif", label: "Kurikulum aktif", jenis: "centang" }],
@@ -158,7 +177,8 @@ export const SUMBER_DATA: Record<string, SumberCfg> = {
   },
   sarana: {
     path: "sarana", judul: "Sarana & prasarana", sub: "Ruang, laboratorium, perpustakaan, dan peralatan. Sarana bersama fakultas dikelola Staf Fakultas.", pengikat: "penghubung", bersarang: ["prodi_ids"],
-    kolomImpor: "prodi_kode, nama, jenis, lokasi, kapasitas, jumlah, kepemilikan, kondisi",
+    kolomImpor: "prodi_kode, nama, jenis, lokasi, kapasitas, jumlah, kepemilikan, kondisi, is_bersama",
+    petunjukImpor: "is_bersama (TRUE = sarana bersama milik fakultas) hanya dapat diisi Staf Fakultas; kosongkan bila sarana milik prodi.",
     awal: () => ({ jenis: "laboratorium", jumlah: 1, kepemilikan: "milik_sendiri", kondisi: "baik", is_bersama: false, prodi_ids: [] }),
     def: (_o, s) => [
       { nama: "nama", label: "Nama", wajib: true }, { nama: "jenis", label: "Jenis", jenis: "pilihan", wajib: true, pilihan: pilihan("ruang_kuliah", "laboratorium", "perpustakaan", "peralatan", "perangkat_lunak", "lainnya") },

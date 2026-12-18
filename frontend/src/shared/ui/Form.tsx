@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from "react";
+import { Children, cloneElement, isValidElement, useId, useState, type ReactElement, type ReactNode } from "react";
 import { Button } from "./Button";
 import { Icon } from "./Icon";
 
@@ -17,13 +17,23 @@ export function Field({
   children: ReactNode;
   span2?: boolean;
 }) {
+  // Menghubungkan label dengan kontrol pertama (input/select/textarea) agar terbaca pembaca layar dan klik pada label memfokuskan isian.
+  const id = useId();
+  let terhubung = false;
+  const isi = Children.map(children, (c) => {
+    if (!terhubung && isValidElement(c) && typeof c.type === "string" && ["input", "select", "textarea"].includes(c.type)) {
+      terhubung = true;
+      return (c.props as { id?: string }).id ? c : cloneElement(c as ReactElement<{ id?: string }>, { id });
+    }
+    return c;
+  });
   return (
     <div className={`field${galat ? " field--invalid" : ""}${span2 ? " span-2" : ""}`}>
-      <label>
+      <label htmlFor={terhubung ? id : undefined}>
         {label}
         {wajib && <span className="field__req">*</span>}
       </label>
-      {children}
+      {isi}
       {bantuan && <div className="field__help">{bantuan}</div>}
       {galat && <div className="field__error">{galat}</div>}
     </div>

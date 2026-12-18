@@ -16,8 +16,9 @@ async def katalog(dunia):
             json={
                 "nomor": "STD-PEN-03",
                 "pernyataan": "Setiap dosen tetap menghasilkan publikasi ilmiah.",
-                "indikator": "Publikasi jurnal per dosen tetap per tahun",
-                "satuan": "publikasi/dosen/tahun",
+                "luaran": [
+                    {"jenis_luaran": "Publikasi jurnal per dosen tetap per tahun", "target": {"2025/2026": "1 publikasi/dosen/tahun"}}
+                ],
             },
         )
     ).json()
@@ -56,7 +57,7 @@ async def test_katalog_dikelola_staf_fakultas_dan_divalidasi_dekan_us_c1(dunia, 
     assert (await dunia.post("dekan", f"/standar-spm/{katalog['standar']}/validasi")).status_code == 200
     assert (await dunia.post("dekan", f"/siklus-ppepp/{sk['id']}/penetapan", json=penetapan(katalog))).status_code == 201
     # mengubah katalog membuat validasi dicabut
-    (await dunia.patch("sf", f"/butir-standar/{katalog['butir']}", json={"indikator": "Indikator baru"})).raise_for_status()
+    (await dunia.patch("sf", f"/butir-standar/{katalog['butir']}", json={"referensi": "Referensi baru"})).raise_for_status()
     cat = next(s for s in (await dunia.get("dekan", "/standar-spm")).json() if s["id"] == katalog["standar"])
     assert cat["divalidasi_pada"] is None
 

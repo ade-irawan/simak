@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { api } from "@/shared/api/client";
 import type { Rec } from "@/shared/api/types";
@@ -248,48 +248,71 @@ function Riwayat({ laporanId }: { laporanId: string }) {
   );
 }
 
+const NAMA_JENIS: Record<string, string> = { led: "Laporan Evaluasi Diri (LED)", data_kuantitatif: "Data kuantitatif", gap_analysis: "Gap analysis" };
+
 function Ekspor({ siklus, laporan }: { siklus: Rec; laporan: Rec }) {
   const [jenis, setJenis] = useState("led");
   const [format, setFormat] = useState("docx");
   const [final, setFinal] = useState(false);
-  const [ekspor, setEkspor] = useState<Rec[]>([]);
   const { punya } = useAuth();
-  const minta = useAksi(() => api.post(`/siklus/${siklus.id}/ekspor`, { jenis, format, final }), { sukses: "Dokumen sedang disusun…", onSuccess: (r) => setEkspor([r, ...ekspor]) });
+  const alamat = `/siklus/${siklus.id}/ekspor/terakhir`;
+  const [pantau, setPantau] = useState(false); // dinyalakan saat permintaan dikirim, dimatikan setelah terbukti tidak ada yang berjalan
+  const terakhir = useApi<Rec[]>(alamat, undefined, { refetchInterval: pantau ? 2000 : undefined });
+  const sedangDibuat = (terakhir.data ?? []).some((d) => d.permintaan_baru && (d.permintaan_baru.status === "antre" || d.permintaan_baru.status === "diproses"));
+  useEffect(() => {
+    if (pantau && terakhir.isFetched && !terakhir.isFetching && !sedangDibuat) setPantau(false);
+  }, [pantau, terakhir.isFetched, terakhir.isFetching, sedangDibuat]);
+  const minta = useAksi(() => api.post(`/siklus/${siklus.id}/ekspor`, { jenis, format, final }), {
+    sukses: "Dokumen sedang disusun…", invalidate: [alamat], onSuccess: () => setPantau(true),
+  });
   const final_ok = laporan.status === "disetujui";
+  const adaLama = (terakhir.data ?? []).some((d) => d.jenis === jenis && d.dokumen);
   return (
-    <Card judul="Ekspor dokumen" sub="Data yang diekspor identik dengan basis data inti; dokumen draf diberi tanda air.">
+    <Card judul="Ekspor dokumen" sub="Hanya dokumen terakhir tiap jenis yang disimpan; membuat dokumen baru menggantikan yang lama. Data diekspor identik dengan basis data inti; dokumen draf diberi tanda air.">
       <div className="form-grid">
-        <Field label="Jenis dokumen"><select value={jenis} onChange={(e) => { setJenis(e.target.value); setFormat(e.target.value === "led" ? "docx" : "xlsx"); }}><option value="led">Laporan Evaluasi Diri (LED)</option><option value="data_kuantitatif">Data kuantitatif</option>{punya("dekan") && <option value="gap_analysis">Gap analysis</option>}</select></Field>
+        <Field label="Jenis dokumen"><select value={jenis} onChange={(e) => { setJenis(e.target.value); setFormat(e.target.value === "led" ? "docx" : "xlsx"); }}><option value="led">{NAMA_JENIS.led}</option><option value="data_kuantitatif">{NAMA_JENIS.data_kuantitatif}</option>{punya("dekan") && <option value="gap_analysis">{NAMA_JENIS.gap_analysis}</option>}</select></Field>
         <Field label="Format"><select value={format} onChange={(e) => setFormat(e.target.value)}>{jenis === "led" ? <><option value="docx">DOCX</option><option value="pdf">PDF</option></> : <option value="xlsx">XLSX</option>}</select></Field>
       </div>
       <label className="check" style={{ marginBottom: "1rem" }}>
         <input type="checkbox" checked={final} disabled={!final_ok || jenis === "gap_analysis"} onChange={(e) => setFinal(e.target.checked)} />
         Dokumen final {final_ok ? "(dari versi yang disetujui Dekan)" : "— tersedia setelah laporan disetujui"}
       </label>
-      <Button onClick={() => minta.mutate()} disabled={minta.isPending}><Icon name="download" size={15} /> Buat dokumen</Button>
+      <Button onClick={() => minta.mutate()} disabled={minta.isPending || sedangDibuat}><Icon name="download" size={15} /> {adaLama ? "Buat ulang (ganti dokumen lama)" : "Buat dokumen"}</Button>
       {minta.error && <div style={{ marginTop: "0.8rem" }}><ErrorBox error={minta.error} /></div>}
-      <div className="stack stack--sm" style={{ marginTop: "1rem" }}>{ekspor.map((e) => <BarisEkspor key={e.id} awal={e} />)}</div>
+      <hr className="divider" />
+      <div className="metric__label" style={{ marginBottom: "0.6rem" }}>Dokumen terakhir yang tersimpan</div>
+      <Muat q={terakhir}>
+        {(d) => d.length === 0
+          ? <Empty judul="Belum ada dokumen" ikon="file">Buat dokumen di atas; hasilnya tersimpan dan dapat diunduh kapan saja sampai dibuat ulang.</Empty>
+          : <div className="stack stack--sm">{d.map((x) => <BarisEkspor key={x.jenis} d={x} />)}</div>}
+      </Muat>
     </Card>
   );
 }
 
-function BarisEkspor({ awal }: { awal: Rec }) {
-  const q = useApi<Rec>(`/ekspor/${awal.id}`, undefined, { refetchInterval: awal.status === "selesai" || awal.status === "gagal" ? undefined : 2000 });
-  const e = q.data ?? awal;
-  const berhenti = e.status === "selesai" || e.status === "gagal";
-  const unduh = useAksi(async () => { const r = await api.get(`/ekspor/${awal.id}/unduh`); window.open(r.url, "_blank", "noopener"); });
-  if (berhenti && q.isFetching === false && q.refetch === undefined) return null;
+function BarisEkspor({ d }: { d: Rec }) {
+  const dok = d.dokumen as Rec | null;
+  const baru = d.permintaan_baru as Rec | null;
+  const unduh = useAksi(async () => { const r = await api.get(`/ekspor/${dok!.id}/unduh`); window.open(r.url, "_blank", "noopener"); });
   return (
-    <div className="card row row--between" style={{ padding: "0.6rem 0.9rem" }}>
-      <div>
-        <strong>{labelEnum(e.jenis)}</strong> · {String(e.format).toUpperCase()} {e.metadata?.final ? <Pill warna="lime">Final</Pill> : <Pill>Draf</Pill>}
-        <div className="cell-sub">{e.status === "selesai" ? `${ukuranBerkas(e.ukuran_byte)} · data per ${tanggal(e.metadata?.data_per)}` : e.status === "gagal" ? e.galat : "Sedang diproses…"}</div>
+    <div className="card" style={{ padding: "0.7rem 0.9rem" }}>
+      <div className="row row--between">
+        <div>
+          <strong>{NAMA_JENIS[d.jenis] ?? labelEnum(d.jenis)}</strong>
+          {dok && <> · {String(dok.format).toUpperCase()} {dok.metadata?.final ? <Pill warna="lime">Final</Pill> : <Pill>Draf</Pill>}</>}
+          {dok
+            ? <div className="cell-sub">{ukuranBerkas(dok.ukuran_byte)} · dibuat {waktu(dok.selesai_pada ?? dok.created_at)}{dok.diminta_oleh ? ` oleh ${dok.diminta_oleh}` : ""} · data per {tanggal(dok.metadata?.data_per)}</div>
+            : <div className="cell-sub">Belum ada dokumen yang berhasil dibuat.</div>}
+        </div>
+        {dok && <Button size="sm" onClick={() => unduh.mutate()} disabled={unduh.isPending}><Icon name="download" size={14} /> Unduh</Button>}
       </div>
-      <div className="row">
-        {!berhenti && <span className="spinner" />}
-        <StatusPill status={e.status} />
-        {e.status === "selesai" && <Button size="sm" onClick={() => unduh.mutate()}><Icon name="download" size={14} /> Unduh</Button>}
-      </div>
+      {baru && (
+        <div className="row" style={{ marginTop: "0.5rem", gap: "0.5rem" }}>
+          {baru.status === "gagal"
+            ? <Alert jenis="danger" judul="Pembuatan ulang gagal">{baru.galat ?? "Terjadi kesalahan."}{dok ? " Dokumen sebelumnya tetap tersimpan." : ""}</Alert>
+            : <><span className="spinner" /><span className="muted">Dokumen baru sedang disusun{dok ? "; dokumen di atas akan diganti setelah selesai" : ""}…</span></>}
+        </div>
+      )}
     </div>
   );
 }

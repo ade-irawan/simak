@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import timedelta
+from datetime import datetime, timedelta
 from typing import Protocol
 
 from app.modules.bukti.domain.entities import HasilProbe
@@ -24,6 +24,8 @@ class PenyimpananBerkas(Protocol):
     async def simpan(self, objek_key: str, data: bytes, mime: str) -> None: ...
 
     async def hapus(self, objek_key: str) -> None: ...
+
+    async def daftar_objek(self, awalan: str) -> list[tuple[str, datetime]]: ...
 
 
 class ProbeTautan(Protocol):

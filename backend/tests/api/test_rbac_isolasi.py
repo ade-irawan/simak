@@ -79,10 +79,12 @@ async def test_admin_it_tanpa_akses_konten_pemisahan_tugas(dunia, dua_siklus):
         "/bukti",
         "/dasbor/fakultas",
         f"/siklus/{dua_siklus['KIMIA']['id']}/butir",
-        "/standar-spm",
         "/dokumen-eksternal",
     ):
         assert (await dunia.get("it", path)).status_code == 403, path
+    # katalog standar mutu (pernyataan isi standar) adalah acuan terbuka: semua peran boleh membaca, hanya SF yang menulis
+    assert (await dunia.get("it", "/standar-spm")).status_code == 200
+    assert (await dunia.post("it", "/standar-spm", json={"kode": "X", "nama": "Standar X"})).status_code == 403
     # tetapi ia memang mengelola akun, pengaturan, dan melihat log audit sistem
     assert (await dunia.get("it", "/pengguna")).status_code == 200
     assert (await dunia.get("it", "/pengaturan")).status_code == 200
@@ -130,7 +132,7 @@ async def test_staf_tidak_dapat_submit_atau_approve_ec12(dunia, dua_siklus):
         assert (await dunia.post(who, f"/laporan/{laporan_id}/setujui", json={})).status_code == 403, who
 
 
-async def test_hanya_dekan_membuka_siklus_dan_menugaskan_butir(dunia, dua_siklus, prodi_id):
+async def test_hanya_dekan_membuka_siklus_dan_kaprodi_prodinya_menugaskan_butir(dunia, dua_siklus, prodi_id):
     body = {
         "prodi_id": str(await prodi_id("AKTUARIA")),
         "nama": "x",
@@ -140,7 +142,7 @@ async def test_hanya_dekan_membuka_siklus_dan_menugaskan_butir(dunia, dua_siklus
     for who in ("k_kimia", "sf", "sp_kimia", "it"):
         assert (await dunia.post(who, "/siklus", json=body)).status_code == 403, who
     butir = (await dunia.get("dekan", f"/siklus/{dua_siklus['KIMIA']['id']}/butir")).json()["data"][0]["id"]
-    for who in ("k_kimia", "sf", "sp_kimia"):
+    for who in ("k_ilkom", "sf", "sp_kimia", "it"):  # Kaprodi prodi sendiri kini berwenang (lihat test_penanggung_jawab)
         assert (await dunia.put(who, f"/butir-siklus/{butir}/penugasan", json={"pengelola": "prodi"})).status_code == 403, who
 
 

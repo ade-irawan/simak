@@ -24,7 +24,7 @@ Rujukan: SKPL SIMAK v1.1, IAPS 3.1 LAMSAMA, IAPS 2.1 LAM INFOKOM
 | 3 | Instrumen & Mapping Engine | `instrumen_versi`, `instrumen_kriteria`, `instrumen_butir`, `instrumen_butir_rubrik`, `instrumen_peringkat`, `instrumen_butir_ambang`, `instrumen_butir_padanan`, `indikator_inti`, `pemetaan_butir`, `nilai_indikator` | §2.2, US-D1, US-D3, US-F2, US-F4, US-G5, EC-14, EC-20, EC-31 |
 | 4 | Siklus akreditasi & pengerjaan butir | `siklus_akreditasi`, `butir_siklus`, `narasi_butir`, `telaah_asesor`, `simulasi_skor` | US-B4, US-G3, US-H1, US-F4, EC-27, EC-29 |
 | 5 | Laporan, validasi, ekspor | `laporan`, `laporan_pengajuan`, `catatan_validasi`, `ekspor_dokumen` | US-F3, US-D2, EC-06 s.d. EC-09 |
-| 6 | Penjaminan mutu (PPEPP) | `standar_spm`, `butir_standar_spm`, `butir_standar_instrumen`, `siklus_ppepp`, `penetapan_butir`, `tahapan_ppepp` | US-C1, US-C2, US-C3, EC-22 |
+| 6 | Penjaminan mutu (PPEPP) | `standar_spm`, `butir_standar_spm`, `luaran_butir_spm`, `butir_standar_instrumen`, `siklus_ppepp`, `penetapan_butir`, `tahapan_ppepp` | US-C1, US-C2, US-C3, EC-22 |
 | 7 | Data inti Tridharma | `dosen`, `dosen_prodi`, `mahasiswa_statistik`, `lulusan_statistik`, `kurikulum`, `mata_kuliah`, `kegiatan_tridharma`, `kegiatan_dosen`, `kegiatan_prodi`, `publikasi`, `publikasi_dosen`, `publikasi_prodi`, `kerja_sama`, `kerja_sama_prodi`, `sarana_prasarana`, `sarana_prodi`, `keuangan` | US-B1, US-B2, EC-01 s.d. EC-05 |
 | 8 | Bukti | `bukti`, `bukti_prodi`, `bukti_butir`, `bukti_data_inti`, `bukti_tahapan_ppepp` | US-B3, EC-18, EC-23 |
 | 9 | Dokumen eksternal | `dokumen_eksternal`, `dokumen_eksternal_prodi`, `indikator_eksternal` | Epik E, EC-15 s.d. EC-17 |
@@ -133,6 +133,8 @@ erDiagram
     prodi ||--o{ penugasan_peran : mencakup
     pengguna ||--o{ butir_siklus : menangani
     standar_spm ||--o{ butir_standar_spm : memuat
+    butir_standar_spm ||--o{ luaran_butir_spm : menargetkan
+    lam ||--o{ butir_standar_spm : "membatasi cakupan"
     siklus_ppepp ||--o{ penetapan_butir : menetapkan
     butir_standar_spm ||--o{ penetapan_butir : disasar
     penetapan_butir ||--o{ tahapan_ppepp : dijalankan
@@ -189,7 +191,7 @@ CREATE TYPE status_catatan       AS ENUM ('terbuka','selesai');
 CREATE TYPE status_tugas         AS ENUM ('antre','diproses','selesai','gagal');
 CREATE TYPE jenis_ekspor         AS ENUM ('led','data_kuantitatif','gap_analysis');
 CREATE TYPE format_ekspor        AS ENUM ('pdf','docx','xlsx');
-CREATE TYPE status_siklus_ppepp  AS ENUM ('draf','ditetapkan','berjalan','selesai');
+CREATE TYPE status_siklus_ppepp  AS ENUM ('draf','ditetapkan','berjalan','selesai','dibatalkan');
 CREATE TYPE status_penetapan     AS ENUM ('draf','ditetapkan','dibatalkan');
 CREATE TYPE status_tahapan       AS ENUM ('belum_mulai','berjalan','selesai');
 CREATE TYPE status_data          AS ENUM ('draft','terverifikasi');
@@ -654,18 +656,40 @@ CREATE TABLE standar_spm (
 );
 
 CREATE TABLE butir_standar_spm (
-  id              uuid PRIMARY KEY DEFAULT gen_random_uuid(),
-  standar_id      uuid NOT NULL REFERENCES standar_spm(id) ON DELETE CASCADE,
-  nomor           text NOT NULL,
-  pernyataan      text NOT NULL,
-  indikator       text,
-  target_default  text,
-  satuan          text,
-  is_aktif        boolean NOT NULL DEFAULT true,
-  created_at      timestamptz NOT NULL DEFAULT now(),
-  updated_at      timestamptz NOT NULL DEFAULT now(),
+  id                uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  standar_id        uuid NOT NULL REFERENCES standar_spm(id) ON DELETE CASCADE,
+  nomor             text NOT NULL,                    -- 'A.01.02b'
+  pernyataan        text NOT NULL,                    -- Pernyataan Isi Standar
+  kelompok          text,                             -- subkelompok dalam standar, mis. 'Akreditasi Unggul LAMSAMA'
+  lam_id            uuid REFERENCES lam(id),          -- NULL = berlaku untuk semua prodi; terisi = hanya prodi ber-LAM tsb.
+  referensi         text,                             -- dasar hukum / lampiran peraturan
+  status_indikator  text,                             -- IKU, IKT, 'IKU 1', ...
+  is_aktif          boolean NOT NULL DEFAULT true,
+  -- Kolom lama (sebelum kolom luaran/target per tahun). Tidak dipakai lagi; datanya disalin ke luaran_butir_spm
+  -- oleh migrasi 0003 dan kolomnya dibuang pada rilis berikutnya.
+  indikator         text,
+  target_default    text,
+  satuan            text,
+  created_at        timestamptz NOT NULL DEFAULT now(),
+  updated_at        timestamptz NOT NULL DEFAULT now(),
   UNIQUE (standar_id, nomor)
 );
+CREATE INDEX idx_butir_standar_lam ON butir_standar_spm (lam_id);
+
+-- Jenis luaran sebuah butir beserta target capaian per tahun akademik. Satu butir dapat memiliki beberapa luaran
+-- (baris a, b, c ... pada rekap standar), masing-masing dengan target sendiri:
+--   target = {"2026/2027": "Tersedia", "2027/2028": "Tersedia", ...}
+CREATE TABLE luaran_butir_spm (
+  id                uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  butir_standar_id  uuid NOT NULL REFERENCES butir_standar_spm(id) ON DELETE CASCADE,
+  urutan            integer NOT NULL DEFAULT 1,
+  jenis_luaran      text NOT NULL,
+  target            jsonb NOT NULL DEFAULT '{}'::jsonb,
+  created_at        timestamptz NOT NULL DEFAULT now(),
+  updated_at        timestamptz NOT NULL DEFAULT now(),
+  CONSTRAINT ck_luaran_target_objek CHECK (jsonb_typeof(target) = 'object')
+);
+CREATE INDEX idx_luaran_butir ON luaran_butir_spm (butir_standar_id, urutan);
 
 -- Kaitan butir standar SPM dengan butir instrumen LAM yang dipenuhinya.
 CREATE TABLE butir_standar_instrumen (

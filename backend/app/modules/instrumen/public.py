@@ -6,7 +6,7 @@ from dataclasses import dataclass
 from typing import Any
 from uuid import UUID
 
-from sqlalchemy import select
+from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.exceptions import TidakDitemukan
@@ -55,6 +55,7 @@ __all__ = [
     "TahapPpepp",
     "aturan_aktif",
     "butir_terpasok_oleh",
+    "hapus_versi",
     "muat_butir",
     "muat_definisi",
     "padanan_butir",
@@ -66,6 +67,12 @@ __all__ = [
 muat_definisi = repo.muat_definisi
 muat_butir = repo.muat_butir
 aturan_aktif = repo.aturan_aktif
+
+
+async def hapus_versi(session: AsyncSession, versi_id: UUID) -> None:
+    """Menghapus satu versi instrumen beserta kriteria, butir, rubrik, peringkat, ambang, padanan, dan aturan pemetaannya (cascade).
+    Pemanggil wajib memastikan tidak ada siklus yang masih memakainya."""
+    await session.execute(delete(InstrumenVersi).where(InstrumenVersi.id == versi_id))
 
 
 async def versi_aktif_per_lam(session: AsyncSession) -> dict[str, str]:

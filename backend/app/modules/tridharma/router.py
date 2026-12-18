@@ -6,6 +6,7 @@ from uuid import UUID
 from fastapi import APIRouter, Body, Depends, File, Query, Request, Response, UploadFile
 from pydantic import BaseModel, create_model
 from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core import audit
@@ -17,8 +18,11 @@ from app.core.unit_of_work import UnitOfWork
 from app.dependencies import butuh, get_uow
 from app.modules.laporan import public as laporan
 from app.modules.tridharma import models as m
+from app.modules.tridharma.mata_kuliah import ImporMataKuliah, validasi_mata_kuliah
+from app.modules.tridharma.penugasan import PenugasanDosen
 from app.modules.tridharma.registry import SPEC, SPEC_LIST, Spec
-from app.modules.tridharma.schemas import AfiliasiIn, Dasar, GabungIn, MataKuliahIn
+from app.modules.tridharma.ringkasan import ringkas
+from app.modules.tridharma.schemas import AfiliasiIn, Dasar, GabungIn, MataKuliahIn, SalinPenugasanIn
 from app.modules.tridharma.service import LayananDataInti
 
 router = APIRouter()
@@ -89,6 +93,16 @@ def daftarkan(spec: Spec) -> None:
         if len(isi) > BATAS_IMPOR_BYTE:
             raise ValidasiGagal("Berkas impor terlalu besar (maks 5 MB).")
         return await svc.impor(pemanggil, berkas.filename or "impor.csv", isi, atomik=atomik)
+
+    @router.get(f"{prefix}/ringkasan", tags=tag, name=f"ringkasan_{spec.path}")
+    async def ringkasan(
+        prodi_id: UUID | None = None,
+        tahun_akademik_id: UUID | None = Query(None, description="Hanya dosen: komposisi dosen yang bertugas pada tahun akademik ini"),
+        pemanggil: Pemanggil = Depends(baca),
+        uow: UnitOfWork = Depends(get_uow),
+    ):
+        """Kartu angka dan grafik pemantauan (Kaprodi: prodinya; Dekan/Staf Fakultas: semua prodi atau satu prodi)."""
+        return await ringkas(spec, uow.session, pemanggil, prodi_id, tahun_akademik_id)
 
     @router.get(f"{prefix}/{{obj_id}}", tags=tag, name=f"rincian_{spec.path}")
     async def rincian(obj_id: UUID, pemanggil: Pemanggil = Depends(baca), svc: LayananDataInti = Depends(layanan)):
@@ -196,6 +210,31 @@ async def tambah_mata_kuliah(
     return {"id": mk.id, "kurikulum_id": kurikulum_id, **data.model_dump()}
 
 
+@router.get("/kurikulum/{kurikulum_id}/mata-kuliah/impor/templat", tags=["kurikulum"])
+async def templat_impor_mata_kuliah(
+    kurikulum_id: UUID,
+    format: str = Query("xlsx", pattern="^(xlsx|csv)$"),
+    pemanggil: Pemanggil = Depends(impor_peran),
+    uow: UnitOfWork = Depends(get_uow),
+):
+    isi, tipe, nama_berkas = await ImporMataKuliah(uow).templat(pemanggil, kurikulum_id, format)
+    return Response(isi, media_type=tipe, headers={"Content-Disposition": f'attachment; filename="{nama_berkas}"'})
+
+
+@router.post("/kurikulum/{kurikulum_id}/mata-kuliah/impor", tags=["kurikulum"], status_code=202)
+async def impor_mata_kuliah(
+    kurikulum_id: UUID,
+    berkas: UploadFile = File(...),
+    atomik: bool = Query(False, description="True = batalkan semua bila ada baris bermasalah (EC-17)"),
+    pemanggil: Pemanggil = Depends(impor_peran),
+    uow: UnitOfWork = Depends(get_uow),
+):
+    isi = await berkas.read(BATAS_IMPOR_BYTE + 1)
+    if len(isi) > BATAS_IMPOR_BYTE:
+        raise ValidasiGagal("Berkas impor terlalu besar (maks 5 MB).")
+    return await ImporMataKuliah(uow).impor(pemanggil, kurikulum_id, berkas.filename or "impor.csv", isi, atomik=atomik)
+
+
 @router.patch("/mata-kuliah/{mk_id}", tags=["kurikulum"])
 async def ubah_mata_kuliah(
     mk_id: UUID, data: dict[str, Any] = Body(...), pemanggil: Pemanggil = Depends(tulis), uow: UnitOfWork = Depends(get_uow)
@@ -207,9 +246,15 @@ async def ubah_mata_kuliah(
     boleh = set(MataKuliahIn.model_fields)
     if set(data) - boleh:
         raise ValidasiGagal(f"Kolom tidak dikenal: {sorted(set(data) - boleh)}")
+    # nilai baru divalidasi bersama nilai yang sudah ada (SKS > 0, semester 1–14, jenis sah) sebelum menyentuh basis data
+    baru = validasi_mata_kuliah({k: getattr(mk, k) for k in boleh} | data).model_dump()
     async with uow:
-        for k, v in data.items():
-            setattr(mk, k, v)
+        for k in data:
+            setattr(mk, k, baru[k])
+        try:
+            await uow.session.flush()
+        except IntegrityError as exc:
+            raise ValidasiGagal("Kode mata kuliah sudah ada pada kurikulum ini.") from exc
         await audit.catat(uow.session, "mata_kuliah.ubah", pemanggil=pemanggil, entitas="mata_kuliah", entitas_id=mk_id)
     return {"id": mk.id, "kode": mk.kode, "nama": mk.nama, "sks": mk.sks, "semester": mk.semester, "jenis": mk.jenis, "ada_rps": mk.ada_rps}
 
@@ -271,3 +316,10 @@ async def ganti_afiliasi(
         dosen.updated_by = pemanggil.id
         await audit.catat(session, "dosen.afiliasi", pemanggil=pemanggil, entitas="dosen", entitas_id=dosen_id)
     return (await svc._ke_dict(dosen))["afiliasi"]
+
+
+@router.post("/dosen/penugasan/salin", tags=["dosen"])
+async def salin_penugasan_dosen(data: SalinPenugasanIn, pemanggil: Pemanggil = Depends(tulis), uow: UnitOfWork = Depends(get_uow)):
+    """Menyalin penugasan dosen (prodi, jenis, proporsi beban) dari satu tahun akademik ke tahun lain pada prodi yang boleh ditulis
+    pemanggil. Hanya menambah; ``pratinjau=true`` menghitung tanpa menyimpan."""
+    return await PenugasanDosen(uow).salin(pemanggil, data)

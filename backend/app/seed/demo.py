@@ -37,7 +37,7 @@ from app.modules.instrumen.infrastructure.models import (
 )
 from app.modules.pengguna import public as pengguna_public
 from app.modules.pengguna.infrastructure.models import Pengguna, PenugasanPeran
-from app.modules.ppepp.api.schemas import ButirStandarIn, PenetapanIn, SiklusPpeppIn, StandarIn
+from app.modules.ppepp.api.schemas import ButirStandarIn, LuaranIn, PenetapanIn, SiklusPpeppIn, StandarIn
 from app.modules.ppepp.application.layanan import LayananPpepp
 from app.modules.referensi.models import Lam, Prodi, TahunAkademik
 from app.modules.siklus.api.schemas import SiklusIn
@@ -143,7 +143,7 @@ async def _pastikan_tahun(session: Any) -> list[TahunAkademik]:
         return list(ada)
     for t in (2023, 2024, 2025):
         session.add(
-            TahunAkademik(kode=f"{t}/{t + 1}", tanggal_mulai=date(t, 8, 1), tanggal_selesai=date(t + 1, 7, 31), is_aktif=(t == 2025))
+            TahunAkademik(kode=f"{t}/{t + 1}", tanggal_mulai=date(t, 9, 1), tanggal_selesai=date(t + 1, 8, 31), is_aktif=(t == 2025))
         )
     await session.flush()
     return list((await session.execute(select(TahunAkademik).order_by(TahunAkademik.tanggal_mulai))).scalars())
@@ -415,13 +415,16 @@ async def _isi_tridharma(
                 status_kepegawaian="tetap",
                 punya_sertifikat_pendidik=i % 3 != 2,
                 bidang_keahlian="Demo",
+                is_aktif=i != 4,  # dosen E sudah berhenti: tetap terhitung di tahun ia bertugas
                 status_data=m.StatusData.TERVERIFIKASI,
                 created_by=pembuat,
             )
             session.add(d)
             await session.flush()
             dosen_ids.append(d.id)
-            for t in tahun:
+            # Jumlah dosen berbeda tiap tahun: dosen F baru bergabung di tahun kedua, dosen E hanya sampai tahun kedua.
+            tahun_bertugas = tahun[1:] if i == 5 else tahun[:2] if i == 4 else tahun
+            for t in tahun_bertugas:
                 session.add(
                     m.DosenProdi(
                         dosen_id=d.id,
@@ -642,9 +645,11 @@ async def _isi_ppepp(session: Any, dekan: Any, ta: TahunAkademik) -> None:
             ButirStandarIn(
                 nomor="STD-PEN-03",
                 pernyataan="Setiap dosen tetap menghasilkan publikasi ilmiah pada jurnal bereputasi.",
-                indikator="Rata-rata publikasi jurnal per dosen tetap per tahun",
-                target_default="1",
-                satuan="publikasi/dosen/tahun",
+                luaran=[
+                    LuaranIn(
+                        jenis_luaran="Rata-rata publikasi jurnal per dosen tetap per tahun", target={"2025/2026": "1 publikasi/dosen/tahun"}
+                    )
+                ],
             ),
         )
         b2 = await svc.tambah_butir_standar(
@@ -653,9 +658,7 @@ async def _isi_ppepp(session: Any, dekan: Any, ta: TahunAkademik) -> None:
             ButirStandarIn(
                 nomor="STD-PEN-05",
                 pernyataan="Program studi mengalokasikan dana penelitian yang memadai.",
-                indikator="Dana penelitian per dosen tetap",
-                target_default="10000000",
-                satuan="rupiah/dosen",
+                luaran=[LuaranIn(jenis_luaran="Dana penelitian per dosen tetap", target={"2025/2026": "Rp 10.000.000 per dosen"})],
             ),
         )
         await svc.validasi_standar(dekan, st["id"])
@@ -672,7 +675,7 @@ async def _isi_ppepp(session: Any, dekan: Any, ta: TahunAkademik) -> None:
             butir_standar_id=b1["id"],
             nomor_butir="STD-PEN-03",
             isi=b1["pernyataan"],
-            indikator=b1["indikator"],
+            indikator=b1["luaran"][0]["jenis_luaran"],
             target_nilai=Decimal("1.0"),
             target_satuan="publikasi/dosen/tahun",
             periode_mulai=ta.tanggal_mulai,
@@ -686,7 +689,7 @@ async def _isi_ppepp(session: Any, dekan: Any, ta: TahunAkademik) -> None:
             butir_standar_id=b2["id"],
             nomor_butir="STD-PEN-05",
             isi=b2["pernyataan"],
-            indikator=b2["indikator"],
+            indikator=b2["luaran"][0]["jenis_luaran"],
             target_nilai=Decimal("10000000"),
             target_satuan="rupiah/dosen",
             periode_mulai=ta.tanggal_mulai,

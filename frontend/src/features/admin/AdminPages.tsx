@@ -18,7 +18,7 @@ export function PenggunaPage() {
   const tab = (sp.get("tab") as "akun" | "penugasan") ?? "akun";
   return (
     <div className="stack">
-      <PageHead judul="Akun & penugasan" sub={punya("dekan") ? "Dekan menetapkan siapa berperan apa, cakupan prodi, dan mengaktifkan akses asesor (terbatas waktu, per prodi)." : "Administrator Sistem/IT membuat akun, mengatur peran dan sandi, serta membuka kunci — tanpa akses ke isi data akreditasi. Peran Dekan dan aktivasi asesor tetap wewenang Dekan."} />
+      <PageHead judul="Akun & penugasan" sub={punya("dekan") ? "Dekan menetapkan siapa berperan apa, cakupan prodi, dan mengaktifkan akses asesor (terbatas waktu, per prodi)." : "Administrator Sistem/IT membuat akun, mengatur peran dan sandi, serta membuka kunci — tanpa akses ke isi data akreditasi. Aktivasi asesor tetap wewenang Dekan."} />
       <Tabs aktif={tab} onGanti={(t) => setSp({ tab: t })} tabs={[{ kunci: "akun", label: "Akun" }, { kunci: "penugasan", label: "Penugasan peran & asesor" }]} />
       {tab === "penugasan" ? <PenugasanTab /> : <AkunTab />}
     </div>
@@ -32,9 +32,10 @@ function AkunTab() {
   const [terkunci, setTerkunci] = useState("");
   const [page, setPage] = useState(1);
   const [baru, setBaru] = useState(false);
-  const [aksi, setAksi] = useState<{ jenis: "buka" | "reset" | "nonaktif"; akun: Rec } | null>(null);
+  const [aksi, setAksi] = useState<{ jenis: "buka" | "reset" | "nonaktif" | "aktif"; akun: Rec } | null>(null);
   const [sandi, setSandi] = useState<Rec | null>(null);
   const [surel, setSurel] = useState<Rec | null>(null);
+  const [ubah, setUbah] = useState<string | null>(null);
   const { profil } = useAuth();
   const cari = useDebounced(q);
   const data = useApi<Halaman<Rec>>("/pengguna", { q: cari, peran, terkunci, page, per_page: 15 }, { keep: true });
@@ -45,10 +46,12 @@ function AkunTab() {
     { kunci: "login", judul: "Login terakhir", render: (a) => waktu(a.login_terakhir) },
     { kunci: "aksi", judul: "", render: (a) => (
       <div className="row" style={{ justifyContent: "flex-end", gap: "0.3rem" }}>
+        {(punya("admin_it") || punya("dekan")) && <Button size="icon" variant="ghost" title="Ubah nama & peran" onClick={() => setUbah(a.id)}><Icon name="user" size={15} /></Button>}
         {punya("admin_it") && <Button size="icon" variant="ghost" title="Buka kunci" onClick={() => setAksi({ jenis: "buka", akun: a })}><Icon name="unlock" size={15} /></Button>}
         {punya("admin_it") && a.id !== profil?.id && <Button size="icon" variant="ghost" title="Atur sandi sementara" onClick={() => setSandi(a)}><Icon name="edit" size={15} /></Button>}
         {punya("admin_it") && <Button size="icon" variant="ghost" title="Ganti alamat surel" onClick={() => setSurel(a)}><Icon name="inbox" size={15} /></Button>}
         {punya("admin_it") && <Button size="icon" variant="ghost" title="Kirim tautan reset sandi" onClick={() => setAksi({ jenis: "reset", akun: a })}><Icon name="refresh" size={15} /></Button>}
+        {a.status !== "aktif" && (punya("admin_it") || punya("dekan")) && <Button size="icon" variant="ghost" title="Aktifkan kembali" onClick={() => setAksi({ jenis: "aktif", akun: a })}><Icon name="checkCircle" size={15} /></Button>}
         {a.status === "aktif" && <Button size="icon" variant="danger" title="Nonaktifkan" onClick={() => setAksi({ jenis: "nonaktif", akun: a })}><Icon name="x" size={15} /></Button>}
       </div>
     ) },
@@ -66,15 +69,15 @@ function AkunTab() {
       {baru && <AkunBaruModal onTutup={() => setBaru(false)} />}
       {aksi && <AksiAkunModal {...aksi} onTutup={() => setAksi(null)} />}
       {sandi && <AturSandiModal akun={sandi} onTutup={() => setSandi(null)} />}
+      {ubah && <UbahAkunModal id={ubah} onTutup={() => setUbah(null)} />}
       {surel && <AturEmailModal akun={surel} onTutup={() => setSurel(null)} />}
     </div>
   );
 }
 
-/** Peran yang boleh ditetapkan pemanggil: Admin IT tidak menetapkan Dekan; asesor lewat tab Penugasan. */
+/** Peran yang dapat ditetapkan lewat formulir ini; asesor (berjendela waktu) lewat tab Penugasan. */
 function usePeranDapatDitetapkan(termasukAsesor: boolean) {
-  const { punya } = useAuth();
-  return PERAN.filter((p) => (termasukAsesor || p !== "asesor") && (p !== "dekan" || punya("dekan")));
+  return PERAN.filter((p) => termasukAsesor || p !== "asesor");
 }
 
 const PERLU_PRODI = ["kaprodi", "staf_prodi", "asesor"];
@@ -98,6 +101,60 @@ function AturSandiModal({ akun, onTutup }: { akun: Rec; onTutup: () => void }) {
         </div>
       </Field>
       {simpan.error && <ErrorBox error={simpan.error} />}
+    </Modal>
+  );
+}
+
+function UbahAkunModal({ id, onTutup }: { id: string; onTutup: () => void }) {
+  const { punya, profil } = useAuth();
+  const q = useApi<Rec>(`/pengguna/${id}`);
+  const prodi = useApi<Rec[]>("/prodi");
+  const opsiPeran = usePeranDapatDitetapkan(false);
+  const [nama, setNama] = useState<string | null>(null);
+  const [baru, setBaru] = useState({ peran: opsiPeran[0] ?? "staf_prodi", prodi_id: "" });
+  const akun = q.data;
+  const isiNama = nama ?? akun?.nama ?? "";
+  const simpanNama = useAksi(() => api.patch(`/pengguna/${id}`, { nama: isiNama.trim() }), { sukses: "Nama diperbarui (tercatat di audit)", invalidate: INV, onSuccess: () => setNama(null) });
+  const cabut = useAksi((pid: string) => api.post(`/penugasan-peran/${pid}/cabut`), { sukses: "Peran dicabut", invalidate: INV });
+  const perluProdi = PERLU_PRODI.includes(baru.peran);
+  const tambah = useAksi(() => api.post("/penugasan-peran", { pengguna_id: id, peran: baru.peran, prodi_id: perluProdi ? baru.prodi_id : null }), { sukses: "Peran ditambahkan", invalidate: INV });
+  const aktif = ((akun?.peran ?? []) as Rec[]).filter((p) => p.status !== "dicabut");
+  // Admin IT tidak mengubah peran akunnya sendiri (agar tak memberi dirinya akses konten); Dekan boleh.
+  const kunciPeran = id === profil?.id && !punya("dekan");
+  const bolehCabut = (_p: Rec) => !kunciPeran;
+  return (
+    <Modal judul="Ubah nama & peran" onTutup={onTutup} lebar footer={<Button onClick={onTutup}>Selesai</Button>}>
+      <Muat q={q}>{() => (
+        <div className="stack">
+          <Field label="Nama" bantuan={`Surel: ${akun?.email}. Nama dipakai di seluruh aplikasi; surel (untuk masuk) diganti lewat tindakan terpisah.`}>
+            <div className="row" style={{ gap: "0.5rem" }}>
+              <input style={{ flex: 1 }} value={isiNama} onChange={(e) => setNama(e.target.value)} />
+              <Button disabled={isiNama.trim().length < 2 || isiNama.trim() === akun?.nama || simpanNama.isPending} onClick={() => simpanNama.mutate()}>Simpan nama</Button>
+            </div>
+          </Field>
+          {simpanNama.error && <ErrorBox error={simpanNama.error} />}
+          <Field label="Peran saat ini" bantuan={kunciPeran ? "Admin IT tidak dapat mengubah peran akunnya sendiri." : "Mengganti peran = tambahkan peran baru lalu cabut yang lama. Asesor ditambahkan lewat tab Penugasan."}>
+            <div className="stack" style={{ gap: "0.4rem" }}>
+              {aktif.length === 0 && <span className="faint">Belum ada peran.</span>}
+              {aktif.map((p) => (
+                <div className="row row--between" key={p.id}>
+                  <span><Pill warna={p.status === "diusulkan" ? "amber" : "blue"}>{NAMA_PERAN[p.peran as keyof typeof NAMA_PERAN]}{p.prodi ? ` · ${p.prodi.kode}` : ""}{p.status === "diusulkan" ? " (usulan)" : ""}</Pill></span>
+                  {bolehCabut(p) && <Button size="sm" variant="danger" disabled={cabut.isPending} onClick={() => cabut.mutate(p.id)}>Cabut</Button>}
+                </div>
+              ))}
+            </div>
+          </Field>
+          {cabut.error && <ErrorBox error={cabut.error} />}
+          {!kunciPeran && <Field label="Tambah peran">
+            <div className="row" style={{ gap: "0.5rem" }}>
+              <select style={{ flex: 1 }} value={baru.peran} onChange={(e) => setBaru({ peran: e.target.value, prodi_id: "" })}>{opsiPeran.map((p) => <option key={p} value={p}>{NAMA_PERAN[p as keyof typeof NAMA_PERAN]}</option>)}</select>
+              {perluProdi && <select style={{ flex: 1 }} value={baru.prodi_id} onChange={(e) => setBaru({ ...baru, prodi_id: e.target.value })}><option value="">— prodi —</option>{prodi.data?.map((p) => <option key={p.id} value={p.id}>{p.nama} ({namaLam(p.lam)})</option>)}</select>}
+              <Button disabled={(perluProdi && !baru.prodi_id) || tambah.isPending} onClick={() => tambah.mutate()}><Icon name="plus" size={14} /> Tambah</Button>
+            </div>
+          </Field>}
+          {tambah.error && <ErrorBox error={tambah.error} />}
+        </div>
+      )}</Muat>
     </Modal>
   );
 }
@@ -153,15 +210,16 @@ function AkunBaruModal({ onTutup }: { onTutup: () => void }) {
   );
 }
 
-function AksiAkunModal({ jenis, akun, onTutup }: { jenis: "buka" | "reset" | "nonaktif"; akun: Rec; onTutup: () => void }) {
+function AksiAkunModal({ jenis, akun, onTutup }: { jenis: "buka" | "reset" | "nonaktif" | "aktif"; akun: Rec; onTutup: () => void }) {
   const [alasan, setAlasan] = useState("");
   const aksi = useAksi(() => {
     if (jenis === "buka") return api.post(`/pengguna/${akun.id}/buka-kunci`, { alasan });
     if (jenis === "reset") return api.post(`/pengguna/${akun.id}/reset-sandi`);
+    if (jenis === "aktif") return api.post(`/pengguna/${akun.id}/aktifkan`);
     return api.post(`/pengguna/${akun.id}/nonaktifkan`);
-  }, { sukses: jenis === "buka" ? "Kunci akun dibuka (tercatat di audit)" : jenis === "reset" ? "Tautan reset sandi dikirim" : "Akun dinonaktifkan", invalidate: INV, onSuccess: onTutup });
-  const judul = { buka: "Buka kunci akun", reset: "Kirim tautan reset sandi", nonaktif: "Nonaktifkan akun" }[jenis];
-  if (jenis !== "buka") return <Konfirmasi judul={judul} bahaya={jenis === "nonaktif"} labelYa="Lanjutkan" memproses={aksi.isPending} onBatal={onTutup} onYa={() => aksi.mutate()} pesan={<>{akun.nama} ({akun.email}). {jenis === "nonaktif" && "Semua sesi dicabut."}</>} />;
+  }, { sukses: jenis === "buka" ? "Kunci akun dibuka (tercatat di audit)" : jenis === "reset" ? "Tautan reset sandi dikirim" : jenis === "aktif" ? "Akun diaktifkan kembali (tercatat di audit)" : "Akun dinonaktifkan", invalidate: INV, onSuccess: onTutup });
+  const judul = { buka: "Buka kunci akun", reset: "Kirim tautan reset sandi", nonaktif: "Nonaktifkan akun", aktif: "Aktifkan kembali akun" }[jenis];
+  if (jenis !== "buka") return <Konfirmasi judul={judul} bahaya={jenis === "nonaktif"} labelYa="Lanjutkan" memproses={aksi.isPending} onBatal={onTutup} onYa={() => aksi.mutate()} pesan={<>{akun.nama} ({akun.email}). {jenis === "nonaktif" && "Semua sesi dicabut."}{jenis === "aktif" && "Akun dapat masuk lagi dengan sandi lamanya; kunci login dibersihkan. Bila pemilik lupa sandi, tetapkan sandi sementara."}</>} />;
   return (
     <Modal judul={judul} onTutup={onTutup} footer={<><Button variant="ghost" onClick={onTutup}>Batal</Button><Button disabled={alasan.trim().length < 5 || aksi.isPending} onClick={() => aksi.mutate()}>Buka kunci</Button></>}>
       <p className="muted" style={{ marginBottom: "1rem" }}>{akun.nama} ({akun.email}). Catat alasan — termasuk cara identitas pemilik diverifikasi.</p>
@@ -188,7 +246,7 @@ function PenugasanTab() {
     { kunci: "aksi", judul: "", render: (t) => (
       <div className="row" style={{ justifyContent: "flex-end" }}>
         {t.status === "diusulkan" && punya("dekan") && <Button size="sm" variant="lime" onClick={() => setSetuju(t)}>Setujui</Button>}
-        {t.status !== "dicabut" && (punya("dekan") || (t.peran !== "dekan" && t.pengguna.id !== profil?.id)) && <Button size="sm" variant="danger" onClick={() => cabut.mutate(t.id)}>Cabut</Button>}
+        {t.status !== "dicabut" && (punya("dekan") || t.pengguna.id !== profil?.id) && <Button size="sm" variant="danger" onClick={() => cabut.mutate(t.id)}>Cabut</Button>}
       </div>
     ) },
   ];

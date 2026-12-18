@@ -159,3 +159,32 @@ table.table { width: 100%; border-collapse: collapse; font-size: 0.88rem; }
 .dot--kuning { background: var(--amber); box-shadow: 0 0 10px rgba(245, 181, 61, 0.6); }
 .dot--hijau { background: var(--lime); box-shadow: 0 0 10px rgba(180, 220, 30, 0.6); }
 .dot--abu { background: var(--text-faint); }
+
+/* ---------- grafik pemantauan ---------- */
+.grafik { min-width: 0; }
+.grafik__svg { width: 100%; height: auto; display: block; overflow: visible; }
+.grafik__svg--donat { max-width: 190px; flex: none; }
+.grafik__grid { stroke: var(--line); stroke-width: 1; }
+.grafik__sumbu { fill: var(--text-faint); font-size: 11px; font-family: var(--font-body); }
+.grafik__nilai { fill: var(--text-muted); font-size: 10.5px; font-weight: 600; font-family: var(--font-body); }
+.grafik__total { fill: var(--text); font-size: 20px; font-weight: 800; font-family: var(--font-display); }
+.grafik__bar { transition: opacity 0.15s; }
+.grafik__bar:hover { opacity: 0.8; }
+.grafik__titik:hover { r: 6; }
+.grafik__kosong { padding: 2.2rem 0.5rem; text-align: center; color: var(--text-faint); font-size: 0.88rem; }
+.grafik__legenda { display: flex; flex-wrap: wrap; gap: 0.35rem 1rem; margin-top: 0.5rem; font-size: 0.8rem; color: var(--text-muted); }
+.grafik__legenda li { display: flex; align-items: center; gap: 0.4rem; min-width: 0; }
+.grafik__kotak { width: 10px; height: 10px; border-radius: 3px; flex: none; }
+.grafik__donat { display: flex; align-items: center; gap: 1.2rem; flex-wrap: wrap; }
+.grafik__legenda--donat { flex: 1 1 160px; flex-direction: column; flex-wrap: nowrap; gap: 0.45rem; margin-top: 0; }
+.grafik__legenda--donat li { justify-content: flex-start; font-size: 0.82rem; }
+.grafik__nama { flex: 1; min-width: 0; overflow-wrap: anywhere; color: var(--text); }
+.grafik__angka { white-space: nowrap; color: var(--text-muted); font-variant-numeric: tabular-nums; }
+.grafik__angka em { font-style: normal; color: var(--text-faint); }
+.grid--grafik { grid-template-columns: repeat(auto-fit, minmax(min(100%, 380px), 1fr)); }
+.kartu-angka { padding: 0.9rem 1.1rem; border: 1px solid var(--line); border-radius: 14px; background: var(--surface); min-width: 0; }
+.kartu-angka__nilai { font-family: var(--font-display); font-size: 1.55rem; font-weight: 800; line-height: 1.15; font-variant-numeric: tabular-nums; }
+.kartu-angka__nilai small { font-size: 0.8rem; font-weight: 600; color: var(--text-muted); font-family: var(--font-body); }
+.kartu-angka__label { font-size: 0.72rem; letter-spacing: 0.07em; text-transform: uppercase; color: var(--text-faint); margin-top: 0.15rem; }
+.kartu-angka__ket { font-size: 0.74rem; color: var(--text-faint); margin-top: 0.1rem; }
+.grid--kartu-angka { grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 0.8rem; }

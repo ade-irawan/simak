@@ -111,6 +111,7 @@ class FakeStorage:
 
     def __init__(self) -> None:
         self.objek: dict[str, bytes] = {}
+        self.waktu: dict[str, Any] = {}  # waktu ubah palsu per kunci (bawaan: sekarang)
 
     async def pastikan_bucket(self) -> None: ...
 
@@ -135,6 +136,11 @@ class FakeStorage:
     async def hapus(self, objek_key: str) -> None:
         self.objek.pop(objek_key, None)
 
+    async def daftar_objek(self, awalan: str) -> list[tuple[str, Any]]:
+        from datetime import UTC, datetime
+
+        return [(k, self.waktu.get(k, datetime.now(UTC))) for k in self.objek if k.startswith(awalan)]
+
 
 class FakeProbe:
     """Probe tautan terkendali: ``hasil[url] = (ada, kode_http)``; default 200."""
@@ -152,7 +158,11 @@ class FakeProbe:
 @pytest.fixture
 def storage(monkeypatch: pytest.MonkeyPatch) -> FakeStorage:
     s = FakeStorage()
-    for target in ("app.modules.bukti.api.router.dapatkan_penyimpanan", "app.modules.laporan.api.router.dapatkan_penyimpanan"):
+    for target in (
+        "app.modules.bukti.api.router.dapatkan_penyimpanan",
+        "app.modules.laporan.api.router.dapatkan_penyimpanan",
+        "app.modules.siklus.api.router.dapatkan_penyimpanan",
+    ):
         monkeypatch.setattr(target, lambda s=s: s)
     return s
 

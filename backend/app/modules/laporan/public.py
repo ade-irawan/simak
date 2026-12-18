@@ -40,6 +40,7 @@ __all__ = [
     "LaporanPengajuan",
     "StatusLaporan",
     "ambil_atau_buat",
+    "buang_berkas_ekspor_siklus",
     "bukti_ada_di_cuplikan_disetujui",
     "catatan_butir",
     "catatan_terbuka_per_butir",
@@ -55,6 +56,26 @@ _BERJALAN = [StatusSiklus.PERSIAPAN, StatusSiklus.BERJALAN]
 async def ambil_atau_buat(session: AsyncSession, siklus_id: UUID) -> Laporan:
     await session.execute(pg_insert(Laporan).values(siklus_id=siklus_id).on_conflict_do_nothing(index_elements=["siklus_id"]))
     return (await session.execute(select(Laporan).where(Laporan.siklus_id == siklus_id))).scalar_one()
+
+
+async def buang_berkas_ekspor_siklus(session: AsyncSession, penyimpanan: Any, siklus_id: UUID) -> int:
+    """Menghapus berkas hasil ekspor sebuah siklus dari penyimpanan (catatannya ikut terhapus bersama siklus). Dipanggil sebelum
+    siklus dihapus; kegagalan menghapus satu berkas tidak menghentikan yang lain."""
+    keys = (
+        (
+            await session.execute(
+                select(EksporDokumen.objek_key).where(EksporDokumen.siklus_id == siklus_id, EksporDokumen.objek_key.is_not(None))
+            )
+        )
+        .scalars()
+        .all()
+    )
+    for key in keys:
+        try:
+            await penyimpanan.hapus(key)
+        except Exception:
+            continue
+    return len(keys)
 
 
 async def status_siklus(session: AsyncSession, siklus_id: UUID) -> str:

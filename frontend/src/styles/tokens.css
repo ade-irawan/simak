@@ -38,6 +38,14 @@
   --text-muted: #93a1b8;
   --text-faint: #6b7a92;
 
+  /* Palet grafik (urutan seri) */
+  --c1: #2e9be6;
+  --c2: #b4dc1e;
+  --c3: #f5b53d;
+  --c4: #a78bfa;
+  --c5: #2dd4bf;
+  --c6: #f472b6;
+
   /* Semantik */
   --ok: var(--lime);
   --warn: var(--amber);
@@ -95,6 +103,13 @@
   --on-lime: #ffffff;
   --grad-blue-end: #2e9be6;
   --grad-lime-end: #8cc63e;
+
+  --c1: #0a78c8;
+  --c2: #5c8a00;
+  --c3: #b87400;
+  --c4: #7c3aed;
+  --c5: #0f8f80;
+  --c6: #c2286f;
 
   --text: #0b1730;
   --text-muted: #4a5a73;

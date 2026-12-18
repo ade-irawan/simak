@@ -65,6 +65,7 @@ Catatan:
    ```
 3. Masuk sebagai Dekan (kata sandi sementara wajib diganti saat masuk pertama), lalu buat akun lain dan penugasan perannya di menu **Akun & penugasan**.
 4. Staf Admin Fakultas memuat instrumen resmi lewat **Instrumen & pemetaan → Impor instrumen (XLSX)**; Dekan menyetujui dan mengaktifkannya.
+5. Muat katalog standar SPM bawaan (draf rekap standar versi 3, 95 butir) dengan `make seed-standar`, atau impor berkas sendiri di **Penjaminan mutu → Katalog standar SPM → Impor** (lihat [Katalog standar SPM](#katalog-standar-spm)). Dekan lalu menekan **Validasi** pada tiap standar.
 
 ### Perintah sehari-hari
 
@@ -73,14 +74,37 @@ Catatan:
 | `make log` | Ikuti log api dan worker |
 | `make turun` | Hentikan semua layanan, data tetap |
 | `make naik` | Jalankan lagi (data tetap) |
-| `make reset` | Hentikan dan **hapus seluruh data**; setelahnya mulai lagi dari langkah 1 |
+| `make reset` | Hentikan dan **hapus seluruh data, termasuk backup**; setelahnya mulai lagi dari langkah 1 |
+| `make seed-standar` | Muat katalog standar SPM dari `db/standar_spm_v3.xlsx` (hanya menambah, aman diulang) |
+| `make backup` | Backup manual sekarang (basis data + berkas bukti) |
+| `make daftar-backup` | Daftar backup yang tersedia |
+| `make pulihkan NAMA=...` | Pulihkan dari backup lewat terminal (darurat, bila web tak bisa dipakai) |
+| `make ambil-backup DIR=...` / `make masukkan-backup DIR=...` | Salin backup keluar dari / masuk ke mesin ini |
 
 ### Bila ada masalah
 
 - *Port sudah dipakai*: ubah `HTTP_PORT` (dan `APP_BASE_URL`, `MINIO_PUBLIC_ENDPOINT`) di `.env`, lalu `make naik`.
 - *`make` tidak ada*: jalankan padanannya, mis. `docker compose up -d --build` dan `docker compose exec -T api python -m app.cli seed-demo` (`.env` dibuat manual: `cp .env.example .env && python3 scripts/buat_rahasia.py .env`).
+- *Backup/ekspor gagal dengan `SSLError ... minio:9000`*: `MINIO_SECURE` harus `false` (koneksi internal ke MinIO di Docker memakai HTTP). Yang `true` untuk HTTPS adalah `MINIO_PUBLIC_SECURE`.
 - *Lupa kata sandi demo*: `make reset`, `make naik`, `make seed-demo`.
 - *Email (reset sandi) saat SMTP belum diatur*: isi email hanya tercatat di log worker (`make log`).
+
+### Backup dan pemulihan
+
+**Otomatis.** Setiap hari pukul **00:00 WIB** worker mencadangkan basis data (`pg_dump`) dan berkas bukti (MinIO) ke volume Docker `backupdata`. Backup yang **lebih tua dari 14 hari dihapus otomatis**; backup terbaru tidak pernah dihapus meski sudah tua, sehingga penjadwalan yang sempat berhenti tidak menyisakan nol cadangan. Atur lewat `.env`: `BACKUP_AKTIF`, `BACKUP_RETENSI_HARI`, `BACKUP_SERTAKAN_BERKAS` (lalu `make naik`). Berkas bukti disimpan dalam satu kolam bersama (hanya berkas baru yang disalin), jadi 14 backup tidak berarti 14 salinan penuh. Bila backup otomatis gagal, Admin IT mendapat notifikasi.
+
+**Memulihkan (Admin IT).** Menu **Backup & pemulihan** menampilkan daftar backup, tombol **Backup sekarang**, dan **Pulihkan** pada tiap baris. Pemulihan meminta alasan dan ketikan `PULIHKAN`, lalu berjalan di worker:
+
+1. memeriksa checksum backup dan memulihkannya dulu ke basis data sementara (geladi bersih), sehingga backup yang rusak ditolak sebelum data asli disentuh;
+2. membuat backup pengaman (`pra-pulih`) dari keadaan saat ini, lalu menutup sistem untuk pengguna lain (503);
+3. mengganti isi basis data, menjalankan migrasi bila backup dari versi lebih lama, dan mengembalikan berkas bukti yang hilang;
+4. mencatat audit `pemeliharaan.pulih` dan memberi tahu Dekan. Bila ada langkah yang gagal, keadaan semula dikembalikan otomatis dari backup pengaman.
+
+Pemulihan **menimpa seluruh data**: semua perubahan sesudah waktu backup hilang (termasuk akun dan log audit), dan semua pengguna harus masuk ulang. Karena log audit ikut tertimpa, riwayat operasi backup/pulih juga disimpan di berkas terpisah (`riwayat.jsonl`) yang ditampilkan di halaman itu.
+
+**Darurat (web tak bisa dipakai).** `make daftar-backup`, lalu `make pulihkan NAMA=<nama backup>`.
+
+**Mesin baru / bencana disk.** Volume backup berada di mesin yang sama dengan datanya, jadi salin keluar secara berkala: `make ambil-backup DIR=/mnt/arsip` (misalnya dari cron). Di mesin baru: `make naik`, `make masukkan-backup DIR=/mnt/arsip`, lalu `make pulihkan NAMA=...`.
 
 ### Produksi
 
@@ -155,8 +179,20 @@ di server dari penugasan peran aktif; klien tidak pernah mengirim peran. Isolasi
 oleh Kaprodi, asesor hanya-baca pada **versi laporan yang disetujui** dan berjendela waktu, serta Admin IT tanpa akses konten semuanya ditegakkan
 di use case dan diuji per peran.
 
-Admin IT mengelola akun: membuat pengguna beserta peran dan prodinya, menetapkan sandi sementara (pengguna wajib menggantinya saat masuk), membuka kunci, dan menonaktifkan.
-Pagar pemisahan tugas: Admin IT dapat mengganti alamat surel semua akun, termasuk akunnya sendiri (surel lama dan baru tercatat di audit). Admin IT tidak dapat menetapkan atau mencabut peran Dekan (tetapi dapat mengatur sandi sementara akun Dekan yang lupa sandi; Dekan wajib menggantinya saat masuk), dan asesor dari Admin IT hanya berstatus usulan sampai Dekan menyetujui. Semua tindakan tercatat di log audit.
+**Penanggung jawab butir.** Dekan menugaskan butir siklus ke dirinya, Kaprodi prodi itu, Staf Admin Fakultas, atau Staf Admin Prodi; Kaprodi menugaskan butir kelolaan prodinya ke dirinya atau Staf Admin Prodi di prodinya (satu atau banyak butir sekaligus, dari daftar butir atau halaman butir). Pilihan di layar dan pemeriksaan di server memakai daftar calon yang sama. Dekan yang menjadi penanggung jawab dapat memperbarui status, skor, catatan, dan bukti butir itu; narasi tetap hanya Kaprodi. Butir yang ditugaskan muncul di **Papan kerja saya** milik penerimanya.
+
+**Target peringkat dan tenggat** ditetapkan Dekan per siklus (saat membuka siklus, atau kapan saja lewat **Atur target & tenggat** di daftar siklus dan di halaman siklus). Keduanya tampil bagi Kaprodi dan staf beserta sisa hari, dan dipakai dasbor untuk menandai risiko serta pengingat harian.
+
+**Dokumen ekspor.** Sistem hanya menyimpan dokumen terakhir untuk tiap siklus dan jenis dokumen; membuat ulang menggantikan yang lama (berkas di penyimpanan ikut dibuang), dan dokumen terakhir tetap dapat diunduh setelah halaman dimuat ulang oleh Dekan maupun tim prodi siklus itu.
+
+**Menghapus instrumen.** Dekan dapat menghapus versi instrumen apa pun (termasuk contoh Demo) dari **Instrumen & pemetaan**. Bila masih dipakai siklus, penghapusan hanya jalan atas persetujuan eksplisit (ketik kode versi) dan selama laporan siklus itu belum diajukan atau disetujui; siklusnya ikut terhapus, bukti di pustaka tidak.
+
+**Grafik data inti.** Setiap halaman data inti (dosen, mahasiswa, lulusan, kurikulum, penelitian, PkM, publikasi, kerja sama, sarana, keuangan) menampilkan kartu angka dan grafik pemantauan di atas tabel, mengikuti cakupan prodi pemakai: Kaprodi melihat prodinya, Dekan dan Staf Fakultas semua prodi atau satu prodi dengan perbandingan antarprodi.
+
+**Standar mutu (SPM)** dapat dibaca semua peran lewat menu **Standar mutu (SPM)**; hanya Staf Admin Fakultas yang mengubah (per butir atau massal lewat impor) dan Dekan yang memvalidasi.
+
+Admin IT mengelola akun: membuat pengguna beserta peran dan prodinya, mengubah nama dan peran akun lewat ikon **Ubah nama & peran** di daftar akun, menetapkan sandi sementara (pengguna wajib menggantinya saat masuk), membuka kunci, menonaktifkan, dan mengaktifkan kembali akun yang nonaktif (tidak butuh email).
+Admin IT dapat mengganti alamat surel semua akun (termasuk akunnya sendiri), serta mengatur sandi sementara, nama, dan peran akun mana pun, **termasuk Dekan** (mis. Dekan yang lupa sandi atau pergantian pejabat). Pagar yang tersisa: Admin IT tidak dapat mengubah peran akunnya sendiri (agar tidak memberi dirinya akses ke isi data), dan asesor dari Admin IT hanya berstatus usulan sampai Dekan menyetujui. Semua tindakan tercatat di log audit dan Dekan dapat melihatnya.
 
 ## Data awal
 
@@ -170,9 +206,29 @@ Di setiap halaman **Data inti Tridharma** (Dosen, Mahasiswa, Lulusan, dst.) klik
 2. Isi lembar `data` mulai baris 2; jangan mengubah judul kolom. Kolom oranye wajib diisi.
 3. Simpan, unggah di jendela impor. Baris bermasalah dilaporkan dengan nomornya; centang "Batalkan semuanya" bila ingin semua-atau-tidak-sama-sekali.
 
-Hanya Staf Admin Prodi dan Staf Admin Fakultas yang dapat mengimpor. Impor indikator tracer/kepuasan (Staf Admin Fakultas) memakai alur yang sama di halaman **Tracer & kepuasan**.
+Hanya Staf Admin Prodi dan Staf Admin Fakultas yang dapat mengimpor. Impor katalog standar SPM berbeda (hanya Staf Admin Fakultas; lihat [Katalog standar SPM](#katalog-standar-spm)). Impor indikator tracer/kepuasan (Staf Admin Fakultas) memakai alur yang sama di halaman **Tracer & kepuasan**.
 
 `make seed-demo` membuat versi terpisah `3.1-demo` dan `2.1-demo` (teks butir generik, bukan isi resmi) agar bisa mencoba alur penuh tanpa mengotori instrumen resmi.
+
+### Katalog standar SPM
+
+Pilihan tahun akademik di seluruh aplikasi membaca daftar pada menu **Konfigurasi → Tahun akademik** (Dekan dan Staf Admin Fakultas menambah dan mengubah; tahun akademik berjalan September–Agustus). Tambahkan tahun baru di sana sebelum membuat siklus atau mengisi data untuk tahun itu.
+
+Menu **Penjaminan mutu (PPEPP) → Katalog standar SPM** menampilkan butir standar dengan susunan kolom yang sama seperti rekap standar: *Standar, Butir Standar, Pernyataan Isi Standar, Jenis Luaran, Target Capaian (per tahun akademik), Referensi, Status Indikator Kinerja*. Satu butir dapat memiliki beberapa jenis luaran (a, b, c, …) dengan target sendiri-sendiri. Staf Admin Fakultas dapat menyunting **semua kolom** (ikon pensil pada butir), menambah butir, dan menghapus butir; Dekan memvalidasi tiap standar sebelum dapat dipakai pada penetapan PPEPP. Setiap perubahan katalog mencabut validasi standar terkait.
+
+**Cakupan per LAM.** Satu prodi hanya memakai satu LAM (kolom `prodi.lam_id` wajib terisi dan tunggal). Butir dapat dibatasi ke satu LAM: butir *Prodi LAMSAMA* hanya berlaku bagi prodi ber-LAMSAMA (Kimia, Sains Aktuaria), butir *Prodi LAM_INFOKOM* hanya bagi Ilmu Komputer, dan butir tanpa LAM (Pendidikan, Akreditasi Unggul Institusi, Akreditasi Unggul BAN-PT, IKU PT) berlaku bagi semua prodi. Pada penetapan PPEPP, memilih "semua prodi" untuk butir ber-LAM hanya menurunkannya ke prodi ber-LAM itu; menunjuk prodi di luar LAM-nya ditolak. Cakupan LAM sebuah butir terkunci setelah butir dipakai pada penetapan.
+
+**Mengisi lewat impor.** Klik **Impor**, lalu:
+
+1. Unduh templat (XLSX atau CSV). Lembar `data` memuat judul kolom yang sama dengan rekap standar (kolom tahun mengikuti katalog, atau lima tahun akademik dari tahun berjalan bila katalog kosong) ditambah `Kelompok` dan `LAM`; lembar `contoh`, `petunjuk`, `standar`, dan `lam` tidak ikut diimpor.
+2. Isi dari baris 2. Untuk menambah jenis luaran pada butir yang sama, tulis baris berikutnya dengan **Standar, Butir Standar, dan Pernyataan dikosongkan**. `Standar` ditulis sekali (mis. `A PENDIDIKAN`); baris di bawahnya yang kosong mengikuti baris di atasnya. Kolom `LAM` berisi kode LAM; kosong = semua prodi.
+3. Unggah. Berkas rekap standar itu sendiri (satu lembar per kelompok, judul dua baris) juga dapat diunggah langsung; nama lembar menjadi *kelompok*, dan LAM dikenali dari nama lembar (mis. "…LAMSAMA").
+
+**Impor hanya menambah.** Butir yang nomornya sudah ada pada standar yang sama dilewati dan **tidak diubah**; butir lain tidak disentuh. Untuk mengganti isi butir lama, sunting di katalog, atau hapus butirnya lalu impor ulang. Baris bermasalah dilaporkan dengan lembar dan nomor barisnya; centang "Batalkan semuanya" bila ingin semua-atau-tidak-sama-sekali.
+
+**Hapus massal.** Centang butir pada tabel (atau **Pilih semua yang tampil** setelah menyaring), lalu **Hapus terpilih**. Butir yang sudah dipakai pada penetapan PPEPP otomatis dilewati dan dilaporkan; nonaktifkan butir itu agar riwayatnya utuh.
+
+`make seed-standar` memuat `db/standar_spm_v3.xlsx` lewat jalur impor yang sama, sehingga aman diulang (butir yang sudah ada dilewati, butir yang sudah dihapus staf akan ditambahkan lagi bila perintah dijalankan kembali). Perintah ini tidak dijalankan otomatis saat `make naik`.
 
 ## Pengembangan dan pengujian
 
@@ -201,4 +257,5 @@ Frontend: `cd frontend && npm install && npm run dev` (proxy `/api` ke `localhos
 
 - Integrasi PDDikti/SISTER dan akun kontributor Direktorat Kemahasiswaan sengaja di luar lingkup v1.0 (SKPL §1.3, Epik E).
 - Frontend lolos pemeriksaan tipe dan build, dan halaman utama diperiksa visual; alur formulir belum diuji end-to-end di peramban otomatis. Alur bisnis yang sama diuji lewat API.
+- Backup tersimpan di mesin yang sama dengan datanya; salinan di luar mesin (`make ambil-backup`) belum diotomatisasi. Klien `pg_dump` di image harus bermayor sama dengan PostgreSQL (`ARG PG_MAJOR` di `backend/Dockerfile`, saat ini 16); naikkan keduanya bersamaan.
 - Kunci enkripsi API LLM bersumber dari `LLM_ENCRYPTION_KEY`; rotasi kunci belum diotomatisasi.

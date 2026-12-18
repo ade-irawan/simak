@@ -8,7 +8,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 from uuid import UUID
 
-from sqlalchemy import select
+from sqlalchemy import delete, select
 
 from app.core import audit
 from app.core.config import get_settings
@@ -26,6 +26,7 @@ from app.modules.laporan.domain.entities import (
 from app.modules.laporan.domain.ports import PenyusunCuplikan, PerenderDokumen
 from app.modules.laporan.domain.rules import periksa_ekspor
 from app.modules.laporan.infrastructure.models import EksporDokumen, LaporanPengajuan
+from app.modules.pengguna import public as pengguna
 from app.modules.penilaian import public as penilaian
 from app.modules.referensi import public as referensi
 from app.modules.siklus import public as siklus
@@ -113,19 +114,58 @@ class LayananEkspor:
                 e.status, e.galat = StatusTugas.GAGAL, "Antrean tugas tidak tersedia. Coba lagi beberapa saat."
         return {"id": e.id, "status": e.status, "jenis": jenis, "format": format_}
 
-    async def _muat_untuk_pemohon(self, pemanggil: Pemanggil, ekspor_id: UUID) -> EksporDokumen:
+    async def _muat_boleh_lihat(self, pemanggil: Pemanggil, ekspor_id: UUID) -> EksporDokumen:
+        """Dokumen terakhir milik siklus bersifat bersama: pemohon, Dekan, dan siapa pun yang boleh membaca prodi siklus itu
+        (kecuali gap analysis, khusus Dekan)."""
         e = await self.session.get(EksporDokumen, ekspor_id)
         if e is None:
             raise TidakDitemukan("Ekspor tidak ditemukan.")
-        if e.diminta_oleh != pemanggil.id and not pemanggil.punya(D):
-            raise AksesDitolak(alasan="bukan_pemohon")
-        return e
+        if e.diminta_oleh == pemanggil.id or pemanggil.punya(D):
+            return e
+        sk = await siklus.ambil_ringkas_siklus(self.session, e.siklus_id)
+        if e.jenis != JenisEkspor.GAP_ANALYSIS and pemanggil.boleh_baca_prodi(sk.prodi_id):
+            return e
+        raise AksesDitolak(alasan="bukan_pemohon")
+
+    async def terakhir(self, pemanggil: Pemanggil, siklus_id: UUID) -> list[dict[str, Any]]:
+        """Dokumen terakhir yang berhasil dibuat per jenis (satu-satunya yang disimpan), beserta permintaan yang lebih baru
+        yang belum jadi (antre/diproses) atau gagal. Dokumen lama otomatis diganti saat yang baru selesai."""
+        pemanggil.wajib(D, K, SP, SF)
+        sk = await siklus.ambil_ringkas_siklus(self.session, siklus_id)
+        pemanggil.wajib_baca_prodi(sk.prodi_id)
+        baris = (
+            (
+                await self.session.execute(
+                    select(EksporDokumen).where(EksporDokumen.siklus_id == siklus_id).order_by(EksporDokumen.created_at.desc())
+                )
+            )
+            .scalars()
+            .all()
+        )
+        nama = await pengguna.nama_pengguna(self.session, [e.diminta_oleh for e in baris])
+        hasil: list[dict[str, Any]] = []
+        for jenis in JenisEkspor:
+            if jenis == JenisEkspor.GAP_ANALYSIS and not pemanggil.punya(D):
+                continue
+            milik = [e for e in baris if e.jenis == jenis]
+            jadi = next((e for e in milik if e.status == StatusTugas.SELESAI and e.objek_key), None)
+            baru = next((e for e in milik if e.status != StatusTugas.SELESAI and (jadi is None or e.created_at > jadi.created_at)), None)
+            if jadi is None and baru is None:
+                continue
+            hasil.append(
+                {
+                    "jenis": jenis,
+                    "dokumen": {**self._dict(jadi), "diminta_oleh": nama.get(jadi.diminta_oleh)} if jadi else None,
+                    "permintaan_baru": {**self._dict(baru), "diminta_oleh": nama.get(baru.diminta_oleh)} if baru else None,
+                }
+            )
+        return hasil
 
     async def status(self, pemanggil: Pemanggil, ekspor_id: UUID) -> dict[str, Any]:
-        return self._dict(await self._muat_untuk_pemohon(pemanggil, ekspor_id))
+        return self._dict(await self._muat_boleh_lihat(pemanggil, ekspor_id))
 
     async def unduh(self, pemanggil: Pemanggil, ekspor_id: UUID) -> dict[str, Any]:
-        e = await self._muat_untuk_pemohon(pemanggil, ekspor_id)
+        e = await self._muat_boleh_lihat(pemanggil, ekspor_id)
         if e.status != StatusTugas.SELESAI or not e.objek_key:
             raise KonflikStatus("Dokumen belum selesai dibuat.")
         kedaluwarsa = timedelta(minutes=get_settings().url_sementara_menit)
@@ -176,4 +216,70 @@ class LayananEkspor:
         except Exception as exc:
             logger.exception("Ekspor %s gagal", ekspor_id)
             e.status, e.galat, e.selesai_pada = StatusTugas.GAGAL, f"{type(exc).__name__}: {exc}"[:500], _sekarang()
+        if e.status == StatusTugas.SELESAI:
+            try:  # merapikan dokumen lama tidak boleh menggagalkan dokumen yang sudah jadi
+                await self._pangkas_lainnya(e)
+            except Exception:
+                logger.warning("Gagal memangkas dokumen ekspor lama untuk siklus %s", e.siklus_id, exc_info=True)
         await self.session.commit()
+
+    # ------------------------------------------------------------ hanya dokumen terakhir yang disimpan
+    async def _hapus_objek(self, keys: list[str]) -> None:
+        for key in keys:
+            try:
+                await self.penyimpanan.hapus(key)
+            except Exception:  # berkas yang sudah hilang atau penyimpanan sesaat tak terjangkau tidak boleh menggagalkan ekspor
+                logger.warning("Gagal menghapus berkas ekspor lama %s", key, exc_info=True)
+
+    async def _pangkas_lainnya(self, terbaru: EksporDokumen) -> int:
+        """Membuang dokumen lain (berkas + catatannya) untuk siklus dan jenis yang sama setelah ``terbaru`` selesai. Permintaan yang
+        masih antre/diproses dibiarkan: pemenangnya yang selesai paling akhir."""
+        lama = (
+            (
+                await self.session.execute(
+                    select(EksporDokumen).where(
+                        EksporDokumen.siklus_id == terbaru.siklus_id,
+                        EksporDokumen.jenis == terbaru.jenis,
+                        EksporDokumen.id != terbaru.id,
+                        EksporDokumen.status.in_([StatusTugas.SELESAI, StatusTugas.GAGAL]),
+                    )
+                )
+            )
+            .scalars()
+            .all()
+        )
+        await self._hapus_objek([o.objek_key for o in lama if o.objek_key])
+        if lama:
+            await self.session.execute(delete(EksporDokumen).where(EksporDokumen.id.in_([o.id for o in lama])))
+        return len(lama)
+
+    async def pangkas_semua(self) -> int:
+        """Perapian terjadwal: untuk tiap siklus dan jenis hanya dokumen selesai terbaru yang dipertahankan; catatan gagal dan
+        permintaan macet (> 1 hari) dibuang. Mengembalikan jumlah catatan yang dibuang."""
+        baris = (await self.session.execute(select(EksporDokumen).order_by(EksporDokumen.created_at.desc()))).scalars().all()
+        terbaru: dict[tuple[UUID, JenisEkspor], UUID] = {}
+        buang: list[EksporDokumen] = []
+        batas = _sekarang() - timedelta(days=1)
+        for e in baris:
+            kunci = (e.siklus_id, e.jenis)
+            if e.status == StatusTugas.SELESAI and e.objek_key:
+                if kunci in terbaru:
+                    buang.append(e)
+                else:
+                    terbaru[kunci] = e.id
+            elif e.status == StatusTugas.GAGAL or e.created_at < batas:
+                buang.append(e)
+        await self._hapus_objek([e.objek_key for e in buang if e.objek_key])
+        if buang:
+            await self.session.execute(delete(EksporDokumen).where(EksporDokumen.id.in_([e.id for e in buang])))
+            await self.session.commit()
+        return len(buang)
+
+    async def buang_objek_yatim(self, umur_min: timedelta = timedelta(days=1)) -> int:
+        """Membuang berkas ekspor di penyimpanan yang tidak dirujuk catatan mana pun (sisa kegagalan hapus atau penghapusan manual
+        di basis data). Berkas yang lebih muda dari ``umur_min`` dibiarkan karena bisa jadi baru disimpan dan catatannya belum tercommit."""
+        dipakai = set((await self.session.execute(select(EksporDokumen.objek_key).where(EksporDokumen.objek_key.is_not(None)))).scalars())
+        batas = _sekarang() - umur_min
+        yatim = [k for k, waktu in await self.penyimpanan.daftar_objek("ekspor/") if k not in dipakai and waktu < batas]
+        await self._hapus_objek(yatim)
+        return len(yatim)

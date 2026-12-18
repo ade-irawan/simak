@@ -14,6 +14,8 @@ x-backend: &backend
   env_file: .env
   environment:
     APP_ENV: ${APP_ENV:-development}
+  volumes:
+    - backupdata:/backup
   depends_on:
     postgres: { condition: service_healthy }
     redis: { condition: service_healthy }
@@ -120,3 +122,5 @@ volumes:
   redisdata:
   miniodata:
   llmdata:
+  # Backup otomatis (lihat BACKUP_* di .env). Salin keluar mesin secara berkala: make ambil-backup DIR=...
+  backupdata:

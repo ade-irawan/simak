@@ -4,7 +4,7 @@ import { useAuth } from "@/shared/auth/AuthProvider";
 import type { Rec } from "@/shared/api/types";
 import { useApi } from "@/shared/lib/hooks";
 import { angka, labelEnum, tanggal } from "@/shared/lib/format";
-import { Alert, Card, Empty, Icon, LinkButton, Muat, PageHead, Pill, Progress, Risiko, StatusPill, Tabel, type Kolom } from "@/shared/ui";
+import { Alert, Card, ChipTenggat, Empty, Icon, LinkButton, Muat, PageHead, Pill, Progress, Risiko, StatusPill, Tabel, type Kolom } from "@/shared/ui";
 
 function warnaProgres(p: Rec): "red" | "amber" | "lime" | undefined {
   if (p.tingkat_risiko === "merah") return "red";
@@ -62,7 +62,7 @@ function KartuProdi({ p }: { p: Rec }) {
             <strong className="score">{sim.prediksi_peringkat ?? "Belum dihitung"}</strong>
             {sim.nilai_akhir !== null && <span className="muted">nilai {angka(sim.nilai_akhir, 1)}</span>}
           </div>
-          {sim.target_peringkat && <div className="faint" style={{ fontSize: "0.78rem" }}>Target: {sim.target_peringkat}</div>}
+          <div className="faint" style={{ fontSize: "0.78rem" }}>Target: {sim.target_peringkat ?? "belum ditetapkan"} · Tenggat: {p.tenggat ? tanggal(p.tenggat) : "belum ditetapkan"} <ChipTenggat tanggal={p.tenggat} /></div>
         </div>
       )}
 
@@ -145,7 +145,7 @@ export function DasborProdi({ prodiId }: { prodiId?: string }) {
                     <div className="metric__label">Kesiapan dokumen</div>
                     <div className="metric__value" style={{ margin: "0.2rem 0 0.6rem" }}>{angka(d.persen_siap, 1)}%</div>
                     <Progress nilai={d.persen_siap} warna={warnaProgres(d)} />
-                    <div className="faint" style={{ marginTop: "0.6rem", fontSize: "0.8rem" }}>Tenggat {tanggal(d.tenggat)}</div>
+                    <div className="faint" style={{ marginTop: "0.6rem", fontSize: "0.8rem" }}>Tenggat {tanggal(d.tenggat)} <ChipTenggat tanggal={d.tenggat} /></div>
                   </Card>
                   <Card>
                     <div className="metric__label">Simulasi skor · estimasi internal</div>

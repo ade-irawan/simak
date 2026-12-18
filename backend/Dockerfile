@@ -15,6 +15,20 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
         libpango-1.0-0 libpangoft2-1.0-0 libharfbuzz0b fonts-dejavu-core \
     && rm -rf /var/lib/apt/lists/*
 
+# Klien PostgreSQL (pg_dump/pg_restore/psql) untuk backup & pemulihan. Versi mayor HARUS sama dengan server
+# (docker-compose.yml: postgres:16): pg_dump yang lebih baru menulis perintah SET yang tidak dikenal server lama
+# sehingga pemulihan gagal. Paket Debian saat ini versi 17, jadi dipasang dari repositori PGDG.
+ARG PG_MAJOR=16
+RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates curl \
+    && . /etc/os-release \
+    && install -d /usr/share/postgresql-common/pgdg \
+    && curl -fsSL -o /usr/share/postgresql-common/pgdg/apt.postgresql.org.asc https://www.postgresql.org/media/keys/ACCC4CF8.asc \
+    && echo "deb [signed-by=/usr/share/postgresql-common/pgdg/apt.postgresql.org.asc] https://apt.postgresql.org/pub/repos/apt ${VERSION_CODENAME}-pgdg main" \
+        > /etc/apt/sources.list.d/pgdg.list \
+    && apt-get update && apt-get install -y --no-install-recommends postgresql-client-${PG_MAJOR} \
+    && apt-get purge -y curl && apt-get autoremove -y \
+    && rm -rf /var/lib/apt/lists/*
+
 COPY --from=ghcr.io/astral-sh/uv:latest /uv /uvx /bin/
 
 WORKDIR /srv/backend
@@ -31,7 +45,8 @@ RUN --mount=type=cache,target=/root/.cache/uv \
 
 ENV SIMAK_DB_DIR=/srv/db
 
-RUN useradd --create-home --uid 10001 simak
+RUN useradd --create-home --uid 10001 simak \
+    && mkdir -p /backup && chown simak /backup && chmod 700 /backup
 USER simak
 
 EXPOSE 8000

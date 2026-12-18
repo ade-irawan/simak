@@ -10,7 +10,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core import audit
 from app.core.database import get_session
 from app.core.exceptions import TidakDitemukan, ValidasiGagal
-from app.core.permissions import IT, SF, Pemanggil, Peran
+from app.core.permissions import IT, KODE_PERAN, SF, D, Pemanggil, Peran
 from app.dependencies import butuh, butuh_konten
 from app.modules.referensi import public
 from app.modules.referensi.models import PengaturanSistem, TahunAkademik
@@ -32,7 +32,21 @@ async def daftar_prodi(
     session: AsyncSession = Depends(get_session),
 ):
     ids = None if pemanggil.punya(Peran.DEKAN, SF, IT) else pemanggil.cakupan_baca().prodi_ids
-    return [ProdiOut(id=p.id, kode=p.kode, nama=p.nama, jenjang=p.jenjang, lam=p.lam_kode) for p in await public.daftar_prodi(session, ids)]
+    return [
+        ProdiOut(id=p.id, kode=p.kode, nama=p.nama, jenjang=p.jenjang, lam=p.lam_kode, lam_id=p.lam_id)
+        for p in await public.daftar_prodi(session, ids)
+    ]
+
+
+@router.get("/lam")
+async def daftar_lam(_: Pemanggil = Depends(butuh(*KODE_PERAN.values())), session: AsyncSession = Depends(get_session)):
+    """Lembaga akreditasi beserta nama prodi yang memakainya (satu prodi memakai satu LAM). Rujukan terbuka bagi semua peran,
+    mis. untuk membaca cakupan butir standar mutu."""
+    prodi = await public.daftar_prodi(session)
+    return [
+        {"id": lam.id, "kode": lam.kode, "nama": lam.nama, "prodi": [{"kode": p.kode, "nama": p.nama} for p in prodi if p.lam_id == lam.id]}
+        for lam in await public.daftar_lam(session)
+    ]
 
 
 @router.get("/tahun-akademik", response_model=list[TahunAkademikOut])
@@ -42,7 +56,7 @@ async def daftar_tahun(_: Pemanggil = Depends(butuh_konten(exclude=(Peran.ASESOR
 
 
 @router.post("/tahun-akademik", response_model=TahunAkademikOut, status_code=201)
-async def buat_tahun(data: TahunAkademikIn, pemanggil: Pemanggil = Depends(butuh(SF)), session: AsyncSession = Depends(get_session)):
+async def buat_tahun(data: TahunAkademikIn, pemanggil: Pemanggil = Depends(butuh(D, SF)), session: AsyncSession = Depends(get_session)):
     ta = TahunAkademik(**data.model_dump())
     try:
         async with session.begin_nested():
@@ -59,7 +73,7 @@ async def buat_tahun(data: TahunAkademikIn, pemanggil: Pemanggil = Depends(butuh
 
 @router.patch("/tahun-akademik/{tahun_id}", response_model=TahunAkademikOut)
 async def ubah_tahun(
-    tahun_id: UUID, data: TahunAkademikPatch, pemanggil: Pemanggil = Depends(butuh(SF)), session: AsyncSession = Depends(get_session)
+    tahun_id: UUID, data: TahunAkademikPatch, pemanggil: Pemanggil = Depends(butuh(D, SF)), session: AsyncSession = Depends(get_session)
 ):
     ta = await session.get(TahunAkademik, tahun_id)
     if ta is None:
@@ -71,6 +85,10 @@ async def ubah_tahun(
         setattr(ta, k, v)
     if ta.tanggal_selesai <= ta.tanggal_mulai:
         raise ValidasiGagal("tanggal_selesai harus setelah tanggal_mulai.")
+    try:
+        await session.flush()
+    except IntegrityError as exc:
+        raise ValidasiGagal("Kode tahun akademik sudah dipakai.") from exc
     await audit.catat(session, "tahun_akademik.ubah", pemanggil=pemanggil, entitas="tahun_akademik", entitas_id=ta.id, detail=perubahan)
     await session.commit()
     return ta

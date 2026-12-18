@@ -9,7 +9,7 @@ from __future__ import annotations
 import asyncio
 import io
 import logging
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 from functools import lru_cache
 from urllib.parse import urlsplit, urlunsplit
 
@@ -87,6 +87,18 @@ class MinioStorage:
 
     async def hapus(self, objek_key: str) -> None:
         await asyncio.to_thread(self._internal.remove_object, self.bucket, objek_key)
+
+    async def daftar_objek(self, awalan: str) -> list[tuple[str, datetime]]:
+        """(kunci, waktu ubah terakhir) semua objek berawalan ``awalan``; dasar perapian objek yatim."""
+
+        def _daftar() -> list[tuple[str, datetime]]:
+            return [
+                (o.object_name, o.last_modified or datetime.now(UTC))
+                for o in self._internal.list_objects(self.bucket, prefix=awalan, recursive=True)
+                if o.object_name and not o.is_dir
+            ]
+
+        return await asyncio.to_thread(_daftar)
 
 
 @lru_cache

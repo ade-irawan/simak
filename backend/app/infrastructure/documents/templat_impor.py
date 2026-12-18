@@ -51,8 +51,9 @@ def buat_xlsx(
     *,
     catatan: list[str] | None = None,
     referensi: dict[str, tuple[list[str], list[list[Any]]]] | None = None,
+    contoh_tambahan: list[list[Any]] | None = None,
 ) -> bytes:
-    """``referensi``: nama lembar → (judul kolom, baris)."""
+    """``referensi``: nama lembar → (judul kolom, baris). ``contoh_tambahan``: baris contoh lanjutan di lembar ``contoh``."""
     wb = Workbook()
 
     ws = wb.active
@@ -92,6 +93,8 @@ def buat_xlsx(
     ct = wb.create_sheet("contoh")
     ct.append([k.nama for k in kolom])
     ct.append([k.contoh for k in kolom])
+    for baris_contoh in contoh_tambahan or []:
+        ct.append(baris_contoh)
     for c in ct[1]:
         c.font = _TEBAL
     _lebar(ct, [max(16, len(k.nama) + 4) for k in kolom])

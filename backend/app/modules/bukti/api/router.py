@@ -75,7 +75,7 @@ async def tautkan_ke_butir(
     butir_siklus_id: UUID,
     bukti_id: UUID,
     data: TautkanButirIn | None = None,
-    pemanggil: Pemanggil = Depends(butuh(K, SP, SF)),
+    pemanggil: Pemanggil = Depends(butuh(D, K, SP, SF)),
     svc: LayananBukti = Depends(_layanan),
 ):
     return await svc.tautkan_butir(pemanggil, butir_siklus_id, bukti_id, data.keterangan if data else None)
@@ -83,6 +83,6 @@ async def tautkan_ke_butir(
 
 @router.delete("/butir-siklus/{butir_siklus_id}/bukti/{bukti_id}", status_code=204)
 async def lepas_dari_butir(
-    butir_siklus_id: UUID, bukti_id: UUID, pemanggil: Pemanggil = Depends(butuh(K, SP, SF)), svc: LayananBukti = Depends(_layanan)
+    butir_siklus_id: UUID, bukti_id: UUID, pemanggil: Pemanggil = Depends(butuh(D, K, SP, SF)), svc: LayananBukti = Depends(_layanan)
 ):
     await svc.lepas_butir(pemanggil, butir_siklus_id, bukti_id)

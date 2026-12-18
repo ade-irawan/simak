@@ -13,6 +13,7 @@ from app.core.unit_of_work import UnitOfWork
 from app.infrastructure.http.link_probe import HttpLinkProbe
 from app.infrastructure.storage.minio_storage import dapatkan_penyimpanan
 from app.modules.bukti.application.layanan import LayananBukti
+from app.modules.laporan.application.ekspor import LayananEkspor
 from app.modules.notifikasi import public as notifikasi
 from app.modules.pengguna import public as pengguna
 from app.modules.penilaian import public as penilaian
@@ -99,5 +100,20 @@ def ingatkan_tenggat() -> int:
                         n += 1
             await session.commit()
             return n
+
+    return jalankan(kerja)
+
+
+@celery.task(name="simak.pangkas_ekspor")
+def pangkas_ekspor() -> int:
+    """Hanya dokumen ekspor terakhir per siklus dan jenis yang disimpan; sisanya (termasuk yang gagal) dibuang tiap malam."""
+
+    async def kerja() -> int:
+        async with get_session_factory()() as session:
+            layanan = LayananEkspor(UnitOfWork(session), None, dapatkan_penyimpanan())  # type: ignore[arg-type]
+            n = await layanan.pangkas_semua()
+            yatim = await layanan.buang_objek_yatim()
+            logger.info("Pangkas ekspor: %s catatan dan %s berkas yatim dibuang", n, yatim)
+            return n + yatim
 
     return jalankan(kerja)

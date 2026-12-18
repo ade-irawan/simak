@@ -65,7 +65,7 @@ async def rincian_pengguna(pengguna_id: UUID, _: Pemanggil = Depends(butuh(D, IT
 
 @router.patch("/pengguna/{pengguna_id}", response_model=PenggunaOut)
 async def ubah_pengguna(
-    pengguna_id: UUID, data: PenggunaPatch, pemanggil: Pemanggil = Depends(butuh(D)), svc: ManajemenAkun = Depends(_akun)
+    pengguna_id: UUID, data: PenggunaPatch, pemanggil: Pemanggil = Depends(butuh(D, IT)), svc: ManajemenAkun = Depends(_akun)
 ):
     return await svc.ubah(pemanggil, pengguna_id, data)
 
@@ -96,6 +96,11 @@ async def reset_sandi(pengguna_id: UUID, pemanggil: Pemanggil = Depends(butuh(IT
 @router.post("/pengguna/{pengguna_id}/nonaktifkan", response_model=PenggunaOut)
 async def nonaktifkan(pengguna_id: UUID, pemanggil: Pemanggil = Depends(butuh(D, IT)), svc: ManajemenAkun = Depends(_akun)):
     return await svc.nonaktifkan(pemanggil, pengguna_id)
+
+
+@router.post("/pengguna/{pengguna_id}/aktifkan", response_model=PenggunaOut)
+async def aktifkan(pengguna_id: UUID, pemanggil: Pemanggil = Depends(butuh(D, IT)), svc: ManajemenAkun = Depends(_akun)):
+    return await svc.aktifkan(pemanggil, pengguna_id)
 
 
 @router.get("/penugasan-peran")

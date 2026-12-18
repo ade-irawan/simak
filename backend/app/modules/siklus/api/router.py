@@ -8,6 +8,7 @@ from app.core.pagination import ParamHalaman
 from app.core.permissions import SF, SP, D, K, Pemanggil
 from app.core.unit_of_work import UnitOfWork
 from app.dependencies import butuh, get_uow
+from app.infrastructure.storage.minio_storage import dapatkan_penyimpanan
 from app.modules.siklus.api.schemas import (
     ButirSiklusPatch,
     MigrasiIn,
@@ -18,6 +19,7 @@ from app.modules.siklus.api.schemas import (
     SiklusPatch,
 )
 from app.modules.siklus.application.layanan import LayananSiklus
+from app.modules.siklus.domain.entities import PengelolaButir
 
 router = APIRouter(tags=["siklus"])
 baca = butuh(D, K, SP, SF)
@@ -79,19 +81,31 @@ async def daftar_butir(
 
 
 @router.get("/siklus/{siklus_id}/butir-belum-ditugaskan")
-async def belum_ditugaskan(siklus_id: UUID, pemanggil: Pemanggil = Depends(butuh(D)), svc: LayananSiklus = Depends(_svc)):
+async def belum_ditugaskan(siklus_id: UUID, pemanggil: Pemanggil = Depends(butuh(D, K)), svc: LayananSiklus = Depends(_svc)):
     return await svc.antrean_belum_ditugaskan(pemanggil, siklus_id)
+
+
+@router.get("/siklus/{siklus_id}/calon-penanggung-jawab")
+async def calon_penanggung_jawab(
+    siklus_id: UUID,
+    pengelola: PengelolaButir | None = None,
+    pemanggil: Pemanggil = Depends(butuh(D, K)),
+    svc: LayananSiklus = Depends(_svc),
+):
+    """Pilihan penanggung jawab menurut wewenang pemanggil: Dekan (dirinya, Kaprodi, Staf Fakultas, Staf Prodi) atau
+    Kaprodi (dirinya, Staf Prodi prodinya)."""
+    return await svc.calon_penanggung_jawab(pemanggil, siklus_id, pengelola)
 
 
 @router.post("/siklus/{siklus_id}/penugasan-massal")
 async def penugasan_massal(
-    siklus_id: UUID, data: PenugasanMassalIn, pemanggil: Pemanggil = Depends(butuh(D)), svc: LayananSiklus = Depends(_svc)
+    siklus_id: UUID, data: PenugasanMassalIn, pemanggil: Pemanggil = Depends(butuh(D, K)), svc: LayananSiklus = Depends(_svc)
 ):
     return await svc.penugasan_massal(pemanggil, siklus_id, data)
 
 
 @router.get("/saya/butir")
-async def papan_saya(pemanggil: Pemanggil = Depends(butuh(SP, SF)), svc: LayananSiklus = Depends(_svc)):
+async def papan_saya(pemanggil: Pemanggil = Depends(butuh(D, K, SP, SF)), svc: LayananSiklus = Depends(_svc)):
     return await svc.papan_saya(pemanggil)
 
 
@@ -102,8 +116,9 @@ async def detail_butir(butir_id: UUID, pemanggil: Pemanggil = Depends(baca), svc
 
 @router.patch("/butir-siklus/{butir_id}")
 async def ubah_butir(
-    butir_id: UUID, data: ButirSiklusPatch, pemanggil: Pemanggil = Depends(butuh(K, SP, SF)), svc: LayananSiklus = Depends(_svc)
+    butir_id: UUID, data: ButirSiklusPatch, pemanggil: Pemanggil = Depends(butuh(D, K, SP, SF)), svc: LayananSiklus = Depends(_svc)
 ):
+    """Dekan hanya berwenang pada butir yang ditugaskan kepada dirinya sendiri; selebihnya dijawab 403."""
     return await svc.ubah_butir(pemanggil, butir_id, data)
 
 
@@ -122,6 +137,26 @@ async def simpan_narasi(
 
 @router.put("/butir-siklus/{butir_id}/penugasan")
 async def tetapkan_penugasan(
-    butir_id: UUID, data: PenugasanButirIn, pemanggil: Pemanggil = Depends(butuh(D)), svc: LayananSiklus = Depends(_svc)
+    butir_id: UUID, data: PenugasanButirIn, pemanggil: Pemanggil = Depends(butuh(D, K)), svc: LayananSiklus = Depends(_svc)
 ):
+    """Dekan: butir mana pun → dirinya, Kaprodi, Staf Fakultas, Staf Prodi. Kaprodi: butir kelolaan prodi pada prodinya → dirinya atau Staf Prodi."""
     return await svc.tetapkan_penugasan(pemanggil, butir_id, data)
+
+
+# ---- penghapusan versi instrumen (Dekan); dikerjakan di sini karena ikut menghapus siklus yang memakainya ----
+@router.get("/instrumen/{versi_id}/pemakai", tags=["instrumen"])
+async def pemakai_instrumen(versi_id: UUID, pemanggil: Pemanggil = Depends(butuh(D)), svc: LayananSiklus = Depends(_svc)):
+    """Siklus yang memakai versi instrumen ini (dasar peringatan sebelum menghapus)."""
+    return await svc.pemakai_instrumen(pemanggil, versi_id)
+
+
+@router.delete("/instrumen/{versi_id}", tags=["instrumen"])
+async def hapus_instrumen(
+    versi_id: UUID,
+    dengan_siklus: bool = Query(
+        False, description="True = siklus yang memakai instrumen ikut dihapus (hanya bila laporannya belum diajukan)"
+    ),
+    pemanggil: Pemanggil = Depends(butuh(D)),
+    svc: LayananSiklus = Depends(_svc),
+):
+    return await svc.hapus_instrumen(pemanggil, versi_id, dengan_siklus, dapatkan_penyimpanan())

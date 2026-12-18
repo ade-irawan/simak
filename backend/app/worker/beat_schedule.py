@@ -8,5 +8,7 @@ JADWAL = {
         "schedule": crontab(hour=2, minute=0),
         "options": {"queue": "periodik"},
     },
+    "pangkas-ekspor-malam": {"task": "simak.pangkas_ekspor", "schedule": crontab(hour=3, minute=0), "options": {"queue": "periodik"}},
+    "backup-tengah-malam": {"task": "simak.backup_harian", "schedule": crontab(hour=0, minute=0), "options": {"queue": "periodik"}},
     "ingatkan-tenggat-harian": {"task": "simak.ingatkan_tenggat", "schedule": crontab(hour=7, minute=0), "options": {"queue": "periodik"}},
 }

@@ -20,6 +20,7 @@ __all__ = [
     "TahunAkademik",
     "ambil_pengaturan",
     "ambil_prodi",
+    "daftar_lam",
     "daftar_prodi",
     "ambil_tahun_akademik",
     "daftar_tahun_akademik",
@@ -35,10 +36,15 @@ class ProdiRingkas:
     nama: str
     lam_kode: str
     jenjang: str
+    lam_id: UUID
 
 
 def _ringkas(p: Prodi, lam: Lam) -> ProdiRingkas:
-    return ProdiRingkas(id=p.id, kode=p.kode, nama=p.nama, lam_kode=lam.kode, jenjang=p.jenjang)
+    return ProdiRingkas(id=p.id, kode=p.kode, nama=p.nama, lam_kode=lam.kode, jenjang=p.jenjang, lam_id=lam.id)
+
+
+async def daftar_lam(session: AsyncSession) -> list[Lam]:
+    return list((await session.execute(select(Lam).order_by(Lam.kode))).scalars())
 
 
 async def ambil_prodi(session: AsyncSession, prodi_id: UUID) -> ProdiRingkas:

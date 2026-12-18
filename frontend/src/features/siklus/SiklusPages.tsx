@@ -5,7 +5,7 @@ import type { Halaman, Rec } from "@/shared/api/types";
 import { useAuth } from "@/shared/auth/AuthProvider";
 import { useAksi, useApi } from "@/shared/lib/hooks";
 import { angka, labelEnum, namaLam, tanggal } from "@/shared/lib/format";
-import { Alert, Button, Card, Empty, ErrorBox, Field, Icon, LinkButton, Modal, Muat, PageHead, Pager, Pill, Progress, StatusPill, Tabel, Tabs, type Kolom } from "@/shared/ui";
+import { Alert, Button, Card, ChipTenggat, Empty, ErrorBox, Field, Icon, LinkButton, Modal, Muat, PageHead, Pager, Pill, Progress, StatusPill, Tabel, Tabs, type Kolom } from "@/shared/ui";
 import { LaporanTab } from "../laporan/LaporanTab";
 import { SimulasiTab } from "../laporan/SimulasiTab";
 import { PilihPenanggungJawab } from "./PilihPenanggungJawab";
@@ -15,14 +15,16 @@ export function SiklusListPage() {
   const { punya } = useAuth();
   const nav = useNavigate();
   const [baru, setBaru] = useState(false);
+  const [sasaran, setSasaran] = useState<Rec | null>(null);
   const q = useApi<Rec[]>("/siklus");
   const kolom: Kolom<Rec>[] = [
     { kunci: "nama", judul: "Siklus", render: (s) => <div><div className="cell-title">{s.nama}</div><div className="cell-sub">Prodi {s.prodi.nama}</div></div> },
     { kunci: "instrumen", judul: "Instrumen", render: (s) => <span>{namaLam(s.instrumen.lam)} <span className="muted">{s.instrumen.kode_versi}</span></span> },
     { kunci: "status", judul: "Status", render: (s) => <StatusPill status={s.status} /> },
     { kunci: "laporan", judul: "Laporan", render: (s) => <StatusPill status={s.laporan} /> },
-    { kunci: "target", judul: "Target peringkat", render: (s) => s.target_peringkat?.nama ?? <span className="faint">—</span> },
-    { kunci: "tenggat", judul: "Tenggat", render: (s) => tanggal(s.tenggat) },
+    { kunci: "target", judul: "Target peringkat", render: (s) => s.target_peringkat?.nama ?? <span className={punya("dekan") ? "" : "faint"} style={punya("dekan") ? { color: "var(--amber)" } : undefined}>{punya("dekan") ? "Belum ditetapkan" : "—"}</span> },
+    { kunci: "tenggat", judul: "Tenggat", render: (s) => <div>{s.tenggat ? tanggal(s.tenggat) : <span className={punya("dekan") ? "" : "faint"} style={punya("dekan") ? { color: "var(--amber)" } : undefined}>{punya("dekan") ? "Belum ditetapkan" : "—"}</span>}{(s.status === "persiapan" || s.status === "berjalan") && <div><ChipTenggat tanggal={s.tenggat} /></div>}</div> },
+    ...(punya("dekan") ? [{ kunci: "aksi", judul: "", render: (s: Rec) => <div className="row" style={{ justifyContent: "flex-end" }} onClick={(e) => e.stopPropagation()}><Button variant="ghost" size="sm" title="Atur target peringkat dan tenggat" onClick={() => setSasaran(s)}><Icon name="target" size={14} /> Atur sasaran</Button></div> }] : []),
   ];
   return (
     <div className="stack">
@@ -30,6 +32,7 @@ export function SiklusListPage() {
       <Muat q={q}>
         {(d) => <Tabel kolom={kolom} baris={d} id={(s) => s.id} onKlik={(s) => nav(`/siklus/${s.id}`)} kosong={punya("dekan") ? "Belum ada siklus. Klik “Buka siklus” untuk memulai." : "Belum ada siklus untuk prodi Anda."} />}
       </Muat>
+      {sasaran && <SasaranModal siklus={sasaran} onTutup={() => setSasaran(null)} />}
       {baru && <BukaSiklusModal onTutup={() => setBaru(false)} onSelesai={(s) => { setBaru(false); nav(`/siklus/${s.id}`); }} />}
     </div>
   );
@@ -91,15 +94,18 @@ export function SiklusDetailPage({ tabAwal }: { tabAwal?: TabSiklus }) {
                 sub={<>Prodi {s.prodi.nama} · {namaLam(s.instrumen.lam)} {s.instrumen.kode_versi} · tenggat {tanggal(s.tenggat)}</>}
                 aksi={<><StatusPill status={s.status} /><StatusPill status={s.laporan} /></>}
               />
-              {k && (
-                <Card>
-                  <div className="row row--between" style={{ marginBottom: "0.5rem" }}>
-                    <span className="metric__label">Kesiapan dokumen</span>
-                    <strong className="score">{angka(k.persen_siap, 1)}% · {k.butir_lengkap}/{k.jumlah_butir} butir lengkap</strong>
-                  </div>
-                  <Progress nilai={Number(k.persen_siap)} />
-                </Card>
-              )}
+              <div className="grid grid--2" style={{ alignItems: "stretch" }}>
+                {k && (
+                  <Card>
+                    <div className="row row--between" style={{ marginBottom: "0.5rem" }}>
+                      <span className="metric__label">Kesiapan dokumen</span>
+                      <strong className="score">{angka(k.persen_siap, 1)}% · {k.butir_lengkap}/{k.jumlah_butir} butir lengkap</strong>
+                    </div>
+                    <Progress nilai={Number(k.persen_siap)} />
+                  </Card>
+                )}
+                <SasaranSiklus siklus={s} />
+              </div>
               <Tabs
                 aktif={tab}
                 onGanti={ganti}
@@ -122,6 +128,59 @@ export function SiklusDetailPage({ tabAwal }: { tabAwal?: TabSiklus }) {
   );
 }
 
+/** Target peringkat dan tenggat siklus, ditetapkan Dekan; dibaca Kaprodi dan staf. */
+function SasaranSiklus({ siklus }: { siklus: Rec }) {
+  const { punya } = useAuth();
+  const [ubah, setUbah] = useState(false);
+  const berjalan = siklus.status === "persiapan" || siklus.status === "berjalan";
+  return (
+    <Card aksen="blue">
+      <div className="row row--between" style={{ marginBottom: "0.5rem" }}>
+        <span className="metric__label">Sasaran siklus</span>
+        {punya("dekan") && <Button variant="ghost" size="sm" onClick={() => setUbah(true)}><Icon name="edit" size={14} /> Atur target &amp; tenggat</Button>}
+      </div>
+      <div className="row row--between" style={{ alignItems: "flex-start", flexWrap: "wrap", gap: "0.8rem 1.5rem" }}>
+        <div>
+          <div className="faint" style={{ fontSize: "0.78rem" }}>Target peringkat</div>
+          <strong className="score">{siklus.target_peringkat?.nama ?? <span style={{ color: "var(--amber)" }}>Belum ditetapkan</span>}</strong>
+        </div>
+        <div>
+          <div className="faint" style={{ fontSize: "0.78rem" }}>Tenggat</div>
+          <strong className="score">{siklus.tenggat ? tanggal(siklus.tenggat) : <span style={{ color: "var(--amber)" }}>Belum ditetapkan</span>}</strong>{" "}
+          {berjalan && <ChipTenggat tanggal={siklus.tenggat} />}
+        </div>
+      </div>
+      {ubah && <SasaranModal siklus={siklus} onTutup={() => setUbah(false)} />}
+    </Card>
+  );
+}
+
+/** Dekan menetapkan target peringkat dan tenggat tanpa membuka pengaturan lengkap. */
+function SasaranModal({ siklus, onTutup }: { siklus: Rec; onTutup: () => void }) {
+  const [target, setTarget] = useState<string>(siklus.target_peringkat?.kode ?? "");
+  const [tenggat, setTenggat] = useState<string>(siklus.tenggat ?? "");
+  const simpan = useAksi(() => api.patch(`/siklus/${siklus.id}`, { target_peringkat_kode: target || null, tenggat: tenggat || null }), {
+    sukses: "Sasaran siklus disimpan", invalidate: ["/siklus", "/dasbor"], onSuccess: onTutup,
+  });
+  return (
+    <Modal judul={`Sasaran — ${siklus.nama}`} onTutup={onTutup} footer={<><Button variant="ghost" onClick={onTutup}>Batal</Button><Button disabled={simpan.isPending} onClick={() => simpan.mutate()}>{simpan.isPending && <span className="spinner" />} Simpan</Button></>}>
+      <Alert jenis="info">Target peringkat menjadi pembanding simulasi skor dan penanda risiko di dasbor. Tenggat memicu pengingat harian ke Kaprodi dan Dekan saat mendekat.</Alert>
+      <div className="form-grid" style={{ marginTop: "1rem" }}>
+        <Field label="Target peringkat" span2>
+          <select value={target} onChange={(e) => setTarget(e.target.value)}>
+            <option value="">— belum ditetapkan —</option>
+            {(siklus.peringkat_tersedia ?? []).map((p: Rec) => <option key={p.kode} value={p.kode}>{p.nama}</option>)}
+          </select>
+        </Field>
+        <Field label="Tenggat" bantuan={siklus.tanggal_mulai ? `Tidak boleh sebelum tanggal mulai (${tanggal(siklus.tanggal_mulai)}).` : undefined}>
+          <input type="date" value={tenggat} min={siklus.tanggal_mulai} onChange={(e) => setTenggat(e.target.value)} />
+        </Field>
+      </div>
+      {simpan.error && <ErrorBox error={simpan.error} />}
+    </Modal>
+  );
+}
+
 function ButirTab({ siklus }: { siklus: Rec }) {
   const { punya } = useAuth();
   const nav = useNavigate();
@@ -129,6 +188,7 @@ function ButirTab({ siklus }: { siklus: Rec }) {
   const [page, setPage] = useState(1);
   const [pilih, setPilih] = useState<string[]>([]);
   const [tugas, setTugas] = useState(false);
+  const [satu, setSatu] = useState<string | null>(null);
   const query = {
     status_kelengkapan: f.status_kelengkapan, pengelola: f.pengelola, q: f.q, page, per_page: 50,
     belum_ditugaskan: f.flag === "belum_ditugaskan" || undefined,
@@ -137,15 +197,22 @@ function ButirTab({ siklus }: { siklus: Rec }) {
   };
   const q = useApi<Halaman<Rec>>(`/siklus/${siklus.id}/butir`, query, { keep: true });
   const dekan = punya("dekan");
+  const penugas = punya("dekan", "kaprodi"); // Kaprodi hanya untuk butir kelolaan prodi (server menegakkan)
+  const bisaTugaskan = (b: Rec) => dekan || b.pengelola === "prodi";
   const kolom: Kolom<Rec>[] = useMemo(() => [
-    ...(dekan ? [{ kunci: "pilih", judul: "", lebar: "34px", render: (b: Rec) => <input type="checkbox" checked={pilih.includes(b.id)} onClick={(e) => e.stopPropagation()} onChange={(e) => setPilih(e.target.checked ? [...pilih, b.id] : pilih.filter((x) => x !== b.id))} aria-label={`Pilih butir ${b.butir.kode}`} /> }] : []),
+    ...(penugas ? [{ kunci: "pilih", judul: "", lebar: "34px", render: (b: Rec) => <input type="checkbox" disabled={!bisaTugaskan(b)} checked={pilih.includes(b.id)} onClick={(e) => e.stopPropagation()} onChange={(e) => setPilih(e.target.checked ? [...pilih, b.id] : pilih.filter((x) => x !== b.id))} aria-label={`Pilih butir ${b.butir.kode}`} /> }] : []),
     { kunci: "kode", judul: "Butir", render: (b: Rec) => <div><span className="butir-code">{b.butir.kode}</span><div className="cell-sub">{b.butir.kriteria.kode} · {b.butir.kriteria.nama}</div></div> },
     { kunci: "elemen", judul: "Elemen penilaian", render: (b: Rec) => <span style={{ display: "block", maxWidth: 480 }}>{b.butir.elemen}</span> },
     { kunci: "status", judul: "Status", render: (b: Rec) => <StatusPill status={b.status_kelengkapan} /> },
     { kunci: "skor", judul: "Skor", num: true, render: (b: Rec) => (b.skor_estimasi !== null ? <span className="score">{angka(b.skor_estimasi, 1)}</span> : <span className="faint">—</span>) },
-    { kunci: "pj", judul: "Penanggung jawab", render: (b: Rec) => <div>{b.penanggung_jawab?.nama ?? <span style={{ color: "var(--amber)" }}>Belum ditugaskan</span>}<div className="cell-sub">{labelEnum(b.pengelola)}</div></div> },
+    { kunci: "pj", judul: "Penanggung jawab", render: (b: Rec) => (
+      <div className="row row--between" style={{ gap: "0.4rem" }}>
+        <div>{b.penanggung_jawab?.nama ?? <span style={{ color: "var(--amber)" }}>Belum ditugaskan</span>}<div className="cell-sub">{labelEnum(b.pengelola)}</div></div>
+        {penugas && bisaTugaskan(b) && <Button variant="ghost" size="icon" title={`Ubah penanggung jawab butir ${b.butir.kode}`} onClick={(e) => { e.stopPropagation(); setSatu(b.id); }}><Icon name="edit" size={14} /></Button>}
+      </div>
+    ) },
     { kunci: "bukti", judul: "Bukti", render: (b: Rec) => <div className="chips"><Pill>{b.jumlah_bukti}</Pill>{b.jumlah_bukti_bermasalah > 0 && <Pill warna="red" dot>{b.jumlah_bukti_bermasalah} rusak</Pill>}{b.menunggu_dokumen_eksternal && <Pill warna="amber">Direktorat</Pill>}{b.catatan_validasi_terbuka > 0 && <Pill warna="red">{b.catatan_validasi_terbuka} catatan</Pill>}</div> },
-  ], [dekan, pilih]);
+  ], [dekan, penugas, pilih]);
   return (
     <div className="stack">
       <div className="toolbar">
@@ -154,7 +221,7 @@ function ButirTab({ siklus }: { siklus: Rec }) {
         <select className="input" value={f.pengelola} onChange={(e) => { setF({ ...f, pengelola: e.target.value }); setPage(1); }}><option value="">Semua pengelola</option><option value="prodi">Dikelola prodi</option><option value="fakultas">Dikelola fakultas</option></select>
         <select className="input" value={f.flag} onChange={(e) => { setF({ ...f, flag: e.target.value }); setPage(1); }}><option value="">Semua tanda</option><option value="belum_ditugaskan">Belum ditugaskan</option><option value="bukti_bermasalah">Bukti bermasalah</option><option value="menunggu">Menunggu dokumen Direktorat</option></select>
         <span className="spacer" />
-        {dekan && pilih.length > 0 && <Button variant="lime" size="sm" onClick={() => setTugas(true)}><Icon name="users" size={14} /> Tugaskan {pilih.length} butir</Button>}
+        {penugas && pilih.length > 0 && <Button variant="lime" size="sm" onClick={() => setTugas(true)}><Icon name="users" size={14} /> Tugaskan {pilih.length} butir</Button>}
       </div>
       <Muat q={q}>
         {(d) => (
@@ -165,22 +232,29 @@ function ButirTab({ siklus }: { siklus: Rec }) {
         )}
       </Muat>
       {tugas && <TugaskanModal siklus={siklus} ids={pilih} onTutup={() => setTugas(false)} onSelesai={() => { setTugas(false); setPilih([]); }} />}
+      {satu && <TugaskanModal siklus={siklus} ids={[satu]} awal={q.data?.data.find((b) => b.id === satu)} onTutup={() => setSatu(null)} onSelesai={() => setSatu(null)} />}
     </div>
   );
 }
 
-function TugaskanModal({ siklus, ids, onTutup, onSelesai }: { siklus: Rec; ids: string[]; onTutup: () => void; onSelesai: () => void }) {
-  const [pengelola, setPengelola] = useState("prodi");
-  const [pj, setPj] = useState("");
-  const simpan = useAksi(() => api.post(`/siklus/${siklus.id}/penugasan-massal`, { butir_siklus_ids: ids, pengelola, penanggung_jawab_id: pj || null }), {
+function TugaskanModal({ siklus, ids, awal, onTutup, onSelesai }: { siklus: Rec; ids: string[]; awal?: Rec; onTutup: () => void; onSelesai: () => void }) {
+  const { punya } = useAuth();
+  const dekan = punya("dekan");
+  const [pengelola, setPengelola] = useState<string>(awal?.pengelola ?? "prodi");
+  const [pj, setPj] = useState<string>(awal?.penanggung_jawab?.id ?? "");
+  const simpan = useAksi(() => api.post(`/siklus/${siklus.id}/penugasan-massal`, { butir_siklus_ids: ids, pengelola: dekan ? pengelola : undefined, penanggung_jawab_id: pj || null }), {
     sukses: (r) => `${r.jumlah} butir ditugaskan`, invalidate: ["/siklus", "/butir-siklus", "/saya", "/dasbor"], onSuccess: onSelesai,
   });
   return (
-    <Modal judul={`Tugaskan ${ids.length} butir`} onTutup={onTutup} footer={<><Button variant="ghost" onClick={onTutup}>Batal</Button><Button onClick={() => simpan.mutate()} disabled={simpan.isPending}>Tetapkan</Button></>}>
-      <Field label="Dikelola oleh" bantuan="Butir di luar kendali prodi (SK fakultas, keuangan, kerja sama, tracer) masuk antrean Staf Fakultas.">
-        <select value={pengelola} onChange={(e) => { setPengelola(e.target.value); setPj(""); }}><option value="prodi">Prodi (Staf Admin Prodi)</option><option value="fakultas">Fakultas (Staf Admin Fakultas)</option></select>
-      </Field>
-      <Field label="Penanggung jawab"><PilihPenanggungJawab prodiId={siklus.prodi.id} pengelola={pengelola} nilai={pj} onUbah={setPj} /></Field>
+    <Modal judul={ids.length === 1 && awal ? `Penanggung jawab butir ${awal.butir.kode}` : `Tugaskan ${ids.length} butir`} onTutup={onTutup} footer={<><Button variant="ghost" onClick={onTutup}>Batal</Button><Button onClick={() => simpan.mutate()} disabled={simpan.isPending}>Tetapkan</Button></>}>
+      {dekan ? (
+        <Field label="Dikelola oleh" bantuan="Butir di luar kendali prodi (SK fakultas, keuangan, kerja sama, tracer) masuk antrean Staf Fakultas.">
+          <select value={pengelola} onChange={(e) => { setPengelola(e.target.value); setPj(""); }}><option value="prodi">Prodi</option><option value="fakultas">Fakultas (Staf Admin Fakultas atau Dekan)</option></select>
+        </Field>
+      ) : (
+        <Alert jenis="info">Sebagai Kaprodi Anda dapat menugaskan butir kelolaan prodi kepada diri sendiri atau Staf Admin Prodi.</Alert>
+      )}
+      <Field label="Penanggung jawab"><PilihPenanggungJawab siklusId={siklus.id} pengelola={pengelola} nilai={pj} onUbah={setPj} /></Field>
       {simpan.error && <ErrorBox error={simpan.error} />}
     </Modal>
   );
@@ -234,7 +308,7 @@ export function PapanKerjaPage() {
   ];
   return (
     <div className="stack">
-      <PageHead judul="Papan kerja saya" sub="Hanya butir yang ditugaskan Dekan kepada Anda, ditambah antrean butir yang belum bertuan pada bagian Anda." />
+      <PageHead judul="Papan kerja saya" sub="Butir yang ditugaskan kepada Anda (oleh Dekan atau Kaprodi), ditambah antrean butir yang belum bertuan pada bagian Anda." />
       <Muat q={q}>
         {(d) => (
           <>

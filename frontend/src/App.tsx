@@ -7,13 +7,15 @@ import { AsesmenButir, AsesmenButirDaftar, AsesmenDaftar } from "./features/ases
 import { BukaKunciPage, LupaSandiPage, MasukPage, ProfilPage, ResetSandiPage } from "./features/auth/AuthPages";
 import { UsulanAsesorPage } from "./features/admin/UsulanAsesorPage";
 import { AuditPage, LlmPage, PengaturanPage, PenggunaPage } from "./features/admin/AdminPages";
+import { BackupPage } from "./features/pemeliharaan/BackupPage";
 import { BuktiPage } from "./features/bukti/BuktiPage";
 import { AnalisisPage } from "./features/dasbor/AnalisisPage";
 import { Beranda, DasborProdi } from "./features/dasbor/Dasbor";
 import { DataIntiPage } from "./features/data/DataIntiPage";
 import { DokumenEksternalPage } from "./features/eksternal/EksternalPages";
 import { InstrumenDetail, InstrumenList } from "./features/instrumen/InstrumenPages";
-import { PpeppPage, TahapanPage } from "./features/ppepp/PpeppPages";
+import { TahunAkademikPage } from "./features/referensi/TahunAkademikPage";
+import { PpeppPage, StandarPage, TahapanPage } from "./features/ppepp/PpeppPages";
 import { ButirPage } from "./features/siklus/ButirPage";
 import { PapanKerjaPage, SiklusDetailPage, SiklusListPage } from "./features/siklus/SiklusPages";
 
@@ -32,7 +34,7 @@ export default function App() {
         <Route element={<AppShell />}>
           <Route index element={<Beranda />} />
           <Route path="profil" element={<ProfilPage />} />
-          <Route path="papan-kerja" element={<Batas peran={["staf_prodi", "staf_fakultas"]}><PapanKerjaPage /></Batas>} />
+          <Route path="papan-kerja" element={<Batas peran={KONTEN}><PapanKerjaPage /></Batas>} />
           <Route path="dasbor/prodi/:prodiId" element={<Batas peran={KONTEN}><DasborProdi /></Batas>} />
           <Route path="analisis" element={<Batas peran={["dekan"]}><AnalisisPage /></Batas>} />
 
@@ -41,6 +43,7 @@ export default function App() {
           <Route path="butir/:id" element={<Batas peran={KONTEN}><ButirPage /></Batas>} />
           <Route path="laporan/:id" element={<Navigate to="/siklus" replace />} />
 
+          <Route path="standar" element={<StandarPage />} />
           <Route path="ppepp" element={<Batas peran={KONTEN}><PpeppPage /></Batas>} />
           <Route path="ppepp/penetapan/:id" element={<Batas peran={KONTEN}><TahapanPage /></Batas>} />
 
@@ -50,6 +53,7 @@ export default function App() {
 
           <Route path="instrumen" element={<Batas peran={KONTEN}><InstrumenList /></Batas>} />
           <Route path="instrumen/:id" element={<Batas peran={KONTEN}><InstrumenDetail /></Batas>} />
+          <Route path="tahun-akademik" element={<Batas peran={["dekan", "staf_fakultas"]}><TahunAkademikPage /></Batas>} />
           <Route path="llm" element={<Batas peran={["dekan", "staf_fakultas"]}><LlmPage /></Batas>} />
 
           <Route path="usulan-asesor" element={<Batas peran={["kaprodi"]}><UsulanAsesorPage /></Batas>} />
@@ -59,6 +63,7 @@ export default function App() {
 
           <Route path="pengguna" element={<Batas peran={["dekan", "admin_it"]}><PenggunaPage /></Batas>} />
           <Route path="audit" element={<Batas peran={["dekan", "admin_it"]}><AuditPage /></Batas>} />
+          <Route path="backup" element={<Batas peran={["admin_it"]}><BackupPage /></Batas>} />
           <Route path="pengaturan" element={<Batas peran={["admin_it"]}><PengaturanPage /></Batas>} />
           <Route path="*" element={<Empty judul="Halaman tidak ditemukan" ikon="search" />} />
         </Route>

@@ -154,18 +154,19 @@ Respons `423` (terkunci):
 | Method | Endpoint | Peran | Fungsi |
 |---|---|---|---|
 | GET | `/pengguna` | D, IT | Daftar akun. Saringan: `peran`, `prodi_id`, `status`, `terkunci` |
-| POST | `/pengguna` | D, IT | Membuat akun beserta penugasan awal. IT tidak dapat menetapkan peran Dekan |
+| POST | `/pengguna` | D, IT | Membuat akun beserta penugasan awal, termasuk peran Dekan |
 | GET | `/pengguna/{id}` | D, IT | Rincian akun |
-| PATCH | `/pengguna/{id}` | D | Mengubah nama atau status |
+| PATCH | `/pengguna/{id}` | D, IT | Mengubah nama (spasi pinggir dibuang, minimal 2 karakter) atau status. Peran diubah lewat `/penugasan-peran` |
 | POST | `/pengguna/{id}/buka-kunci` | IT | Membuka kunci akun |
 | POST | `/pengguna/{id}/reset-sandi` | IT | Mengirim tautan reset sandi |
 | POST | `/pengguna/{id}/atur-email` | IT | Mengganti alamat surel akun mana pun, termasuk akun sendiri (`{"email"}`). Tautan reset/buka kunci yang belum dipakai dihanguskan; sesi pemilik dicabut kecuali untuk akun sendiri. Surel lama dan baru dicatat di audit |
 | POST | `/pengguna/{id}/atur-sandi` | IT | Menetapkan sandi sementara (`{"sandi_baru"}`, 204). Pengguna wajib menggantinya saat masuk; sesi lama dicabut, kunci dibuka. Berlaku untuk semua akun, termasuk Dekan yang lupa sandi; ditolak untuk akun sendiri |
 | POST | `/pengguna/{id}/nonaktifkan` | D, IT | Menonaktifkan akun |
+| POST | `/pengguna/{id}/aktifkan` | D, IT | Mengaktifkan kembali akun nonaktif; kunci login dan hitungan gagal login dibersihkan, sandi lama tetap berlaku. `409` bila akun sudah aktif |
 | GET | `/penugasan-peran` | D, IT; K hanya asesor prodinya | Daftar penugasan. Saringan: `peran`, `prodi_id`, `status` |
-| POST | `/penugasan-peran` | D; IT (kecuali peran Dekan; asesor hanya berstatus usulan); K hanya untuk mengusulkan asesor | Menambah penugasan |
+| POST | `/penugasan-peran` | D; IT (semua peran termasuk Dekan, kecuali pada akunnya sendiri; asesor hanya berstatus usulan); K hanya untuk mengusulkan asesor | Menambah penugasan |
 | POST | `/penugasan-peran/{id}/setujui` | D | Mengaktifkan usulan asesor dan menetapkan jendela asesmen |
-| POST | `/penugasan-peran/{id}/cabut` | D, IT | Mencabut penugasan. IT tidak dapat mencabut penugasan Dekan atau miliknya sendiri |
+| POST | `/penugasan-peran/{id}/cabut` | D, IT | Mencabut penugasan, termasuk peran Dekan. IT tidak dapat mencabut penugasan miliknya sendiri |
 
 ### `POST /pengguna/{id}/buka-kunci`
 
@@ -224,8 +225,9 @@ Asesor hanya dapat diaktifkan bila laporan prodi tersebut berstatus `disetujui`.
 | Method | Endpoint | Peran | Fungsi |
 |---|---|---|---|
 | GET | `/prodi` | D, K, SP, SF, IT | Daftar prodi sesuai cakupan |
+| GET | `/lam` | semua peran | Lembaga akreditasi beserta nama prodi yang memakainya (satu prodi memakai satu LAM). Rujukan terbuka, dipakai halaman Standar mutu |
 | GET | `/tahun-akademik` | semua kecuali A | Daftar tahun akademik |
-| POST, PATCH | `/tahun-akademik`, `/tahun-akademik/{id}` | SF | Mengelola tahun akademik |
+| POST, PATCH | `/tahun-akademik`, `/tahun-akademik/{id}` | D, SF | Mengelola tahun akademik (menu **Konfigurasi → Tahun akademik**). `kode` berbentuk `AAAA/AAAA+1` dan unik; hanya satu tahun yang aktif (mengaktifkan satu menonaktifkan yang lain). Tahun akademik dimulai September (semester ganjil) dan berakhir Agustus; semester genap mulai Maret |
 | GET | `/instrumen` | D, K, SP, SF | Daftar versi instrumen |
 | GET | `/instrumen/{id}` | D, K, SP, SF | Versi instrumen, kriteria, dan aturan peringkat |
 | GET | `/instrumen/{id}/butir` | D, K, SP, SF | Daftar butir. Saringan: `kriteria`, `tahap_ppepp`, `jenis_ipo` |
@@ -234,11 +236,25 @@ Asesor hanya dapat diaktifkan bila laporan prodi tersebut berstatus `disetujui`.
 | POST | `/instrumen/impor` | SF | Mengimpor versi instrumen dari XLSX sebagai draf (`202`) |
 | PATCH | `/butir-instrumen/{id}` | SF | Menyunting butir, rubrik, atau skema narasi pada instrumen berstatus draf |
 | POST | `/instrumen/{id}/aktifkan` | D | Menyetujui dan mengaktifkan versi instrumen |
+| GET | `/instrumen/{id}/pemakai` | D | Siklus yang memakai versi ini beserta status laporannya; dasar peringatan sebelum menghapus |
+| DELETE | `/instrumen/{id}` | D | Menghapus versi instrumen (draf, aktif, atau arsip) beserta kriteria, butir, rubrik, peringkat, ambang, dan aturan pemetaannya. Lihat "Menghapus instrumen" di bawah |
 | GET | `/instrumen/{id}/pemetaan` | D, K, SF | Aturan Mapping Engine beserta status persetujuannya |
 | PUT | `/butir-instrumen/{id}/pemetaan` | SF | Menyusun aturan pemetaan satu butir; tersimpan sebagai draf |
 | POST | `/pemetaan/{id}/setujui` | D | Menyetujui aturan pemetaan; aturan lama digantikan |
 
 Instrumen dan aturan pemetaan disusun Staf Admin Fakultas dan baru dipakai sistem setelah disetujui Dekan (US-G5). Selama perubahan belum disetujui, versi terakhir yang disetujui tetap berlaku (EC-31).
+
+#### Menghapus instrumen
+
+Hanya Dekan. Dasar penolakan dan persetujuan:
+
+| Keadaan | `DELETE /instrumen/{id}` | `DELETE /instrumen/{id}?dengan_siklus=true` |
+|---|---|---|
+| Tidak dipakai siklus mana pun | `200`, instrumen terhapus | `200` |
+| Dipakai siklus, laporan semuanya `draft` | `409 KONFLIK_STATUS` (pesan dan `details` memuat daftar siklus) | `200`: siklus ikut terhapus bersama lembar kerja, narasi, catatan validasi, laporan, dan berkas ekspornya |
+| Ada siklus yang laporannya `menunggu_validasi` atau `disetujui` | `409` | `409`: kembalikan atau buka kembali laporan lebih dulu |
+
+Bukti di pustaka tidak terhapus; hanya tautan bukti ke butir yang hilang. Respons: `{"id", "nama", "kode_versi", "siklus_dihapus": n}`. Dicatat di log audit (`instrumen.hapus`) beserta nama siklus yang ikut terhapus. Dikerjakan modul `siklus` karena ikut menghapus siklus.
 
 ### `GET /instrumen/{id}`
 
@@ -282,12 +298,14 @@ Respons `200`:
 | POST | `/siklus/{id}/migrasi-instrumen` | D | Memindahkan siklus ke versi instrumen baru tanpa menghapus narasi (EC-14) |
 | GET | `/siklus/{id}/butir` | D, K, SP, SF | Daftar butir dan statusnya |
 | GET | `/butir-siklus/{id}` | D, K, SP, SF | Lembar kerja satu butir |
-| PATCH | `/butir-siklus/{id}` | K, SP, SF ¹ | Menyimpan status kelengkapan, skor estimasi, catatan |
+| PATCH | `/butir-siklus/{id}` | D ¹, K, SP, SF ¹ | Menyimpan status kelengkapan, skor estimasi, catatan. Dekan hanya pada butir yang ditugaskan kepada dirinya |
 | GET | `/butir-siklus/{id}/data` | D, K, SP, SF | Data inti yang terpetakan ke butir ini (hasil Mapping Engine) |
 | PUT | `/butir-siklus/{id}/narasi/{bagian}` | K | Menyimpan narasi (dipakai simpan otomatis). Peran lain dijawab `403` (EC-30) |
-| PUT | `/butir-siklus/{id}/penugasan` | D | Menetapkan pengelola dan penanggung jawab butir |
-| POST | `/siklus/{id}/penugasan-massal` | D | Menetapkan banyak butir sekaligus |
-| GET | `/saya/butir` | SP, SF | Papan kerja: butir yang ditugaskan kepada pemanggil |
+| PUT | `/butir-siklus/{id}/penugasan` | D, K | Menetapkan penanggung jawab (dan, khusus Dekan, pengelola) butir. Lihat "Penanggung jawab butir" |
+| POST | `/siklus/{id}/penugasan-massal` | D, K | Menetapkan banyak butir sekaligus, aturan sama |
+| GET | `/siklus/{id}/calon-penanggung-jawab` | D, K | Pilihan penanggung jawab menurut wewenang pemanggil. Parameter `pengelola` (`prodi` bawaan, `fakultas`) |
+| GET | `/siklus/{id}/butir-belum-ditugaskan` | D, K | Antrean butir tanpa penanggung jawab (Kaprodi: butir kelolaan prodi) |
+| GET | `/saya/butir` | D, K, SP, SF | Papan kerja: butir yang ditugaskan kepada pemanggil, ditambah antrean butir belum bertuan di bagiannya |
 
 ### `GET /siklus/{id}/butir`
 
@@ -414,7 +432,19 @@ Permintaan:
 { "pengelola": "fakultas", "penanggung_jawab_id": "b7e1d2c3-0000-4000-8000-00000000000a" }
 ```
 
-Respons `200`: lembar kerja butir yang diperbarui. Butir langsung muncul di `/saya/butir` milik penanggung jawab baru.
+Respons `200`: lembar kerja butir yang diperbarui. Butir langsung muncul di `/saya/butir` milik penanggung jawab baru. `pengelola` boleh dihilangkan (pengelola saat ini dipertahankan); `penanggung_jawab_id: null` membatalkan penugasan.
+
+#### Penanggung jawab butir
+
+Daftar calon dihitung server dan dipakai ulang untuk memeriksa permintaan, sehingga pilihan di layar dan aturan server tidak dapat berbeda. Di luar daftar: `422 VALIDASI_GAGAL`.
+
+| Pemanggil | Butir yang boleh ditugaskan | Penanggung jawab yang boleh dipilih |
+|---|---|---|
+| Dekan | semua butir | dirinya, Kaprodi prodi itu, Staf Admin Fakultas, dan (butir kelolaan prodi) Staf Admin Prodi prodi itu. Butir kelolaan fakultas: hanya dirinya atau Staf Admin Fakultas |
+| Kaprodi | butir kelolaan prodi pada prodinya; pengelola tidak dapat diubah (`403 pengelola_hanya_dekan`) | dirinya atau Staf Admin Prodi prodinya |
+| lainnya | tidak berwenang (`403`) | — |
+
+Dekan yang menjadikan dirinya penanggung jawab dapat menyunting status, skor, catatan, dan menautkan bukti pada butir itu; narasi tetap hanya Kaprodi (EC-30). Penerima penugasan mendapat notifikasi `butir.ditugaskan` (tidak untuk penugasan ke diri sendiri); tiap perubahan tercatat sebagai `butir_siklus.penugasan`.
 
 ---
 
@@ -425,7 +455,7 @@ Semua sumber daya data inti mengikuti satu pola.
 | Sumber daya | Endpoint dasar | Tabel |
 |---|---|---|
 | Dosen | `/dosen` | `dosen` |
-| Afiliasi dosen | `/dosen/{id}/afiliasi` | `dosen_prodi` |
+| Penugasan dosen per tahun (afiliasi) | `/dosen/{id}/afiliasi`, `/dosen/penugasan/salin` | `dosen_prodi` |
 | Statistik mahasiswa | `/statistik-mahasiswa` | `mahasiswa_statistik` |
 | Statistik lulusan | `/statistik-lulusan` | `lulusan_statistik` |
 | Kurikulum dan mata kuliah | `/kurikulum`, `/kurikulum/{id}/mata-kuliah` | `kurikulum`, `mata_kuliah` |
@@ -438,8 +468,9 @@ Semua sumber daya data inti mengikuti satu pola.
 
 | Method | Endpoint | Peran | Fungsi |
 |---|---|---|---|
-| GET | `/{sumber}` | D, K, SP, SF | Daftar. Saringan: `prodi_id`, `tahun_akademik_id`, `status_data`, `q` |
+| GET | `/{sumber}` | D, K, SP, SF | Daftar. Saringan: `prodi_id`, `tahun_akademik_id`, `status_data`, `q`. Untuk `/dosen`, `tahun_akademik_id` menyaring dosen yang bertugas pada tahun itu (lihat "Dosen per tahun akademik") |
 | POST | `/{sumber}` | K, SP, SF ¹ | Menambah data (tersimpan sebagai `draft`) |
+| GET | `/{sumber}/ringkasan` | D, K, SP, SF | Kartu angka dan grafik pemantauan; `?prodi_id=`, dan `?tahun_akademik_id=` khusus `/dosen`. Lihat "Ringkasan dan grafik" di bawah |
 | GET | `/{sumber}/{id}` | D, K, SP, SF | Rincian |
 | PATCH | `/{sumber}/{id}` | K, SP, SF ¹ | Mengubah (wajib `row_version`) |
 | DELETE | `/{sumber}/{id}` | K | Menghapus; hanya data berstatus `draft` |
@@ -452,6 +483,65 @@ Semua sumber daya data inti mengikuti satu pola.
 
 Data bersama lintas prodi (dosen, sarana fakultas, keuangan UPPS) dikelola SF.
 
+#### Ringkasan dan grafik
+
+`GET /{sumber}/ringkasan?prodi_id=` menyiapkan bahan grafik pemantauan untuk Kaprodi dan Dekan. Cakupan sama dengan daftar datanya: Kaprodi dan Staf Prodi hanya prodinya, Dekan dan Staf Fakultas semua prodi atau satu prodi lewat `prodi_id` (di luar cakupan: `403`). Data yang diatribusikan ke beberapa prodi dihitung sekali pada total dan sekali pada perbandingan antarprodi. Perbandingan antarprodi hanya ada bila cakupan lebih dari satu prodi.
+
+```json
+{
+  "sumber": "statistik-mahasiswa", "nama": "Statistik mahasiswa",
+  "prodi": [{ "id": "…", "kode": "KIMIA", "nama": "Kimia" }],
+  "kartu": [{ "label": "Mahasiswa aktif", "nilai": 442, "satuan": "orang", "keterangan": "TA 2025/2026" }],
+  "grafik": [{
+    "id": "penerimaan", "judul": "Penerimaan mahasiswa baru", "jenis": "garis", "satuan": "orang",
+    "kategori": ["2024/2025", "2025/2026"],
+    "seri": [{ "nama": "Pendaftar", "nilai": [100, 320] }], "catatan": null
+  }]
+}
+```
+
+`jenis`: `batang`, `batang_tumpuk`, `garis`, atau `donat`. Sumber dan grafiknya:
+
+| Sumber | Grafik |
+|---|---|
+| `dosen` | jumlah dosen per tahun akademik, status kepegawaian, jabatan akademik, pendidikan tertinggi, dosen per prodi. Tanpa `tahun_akademik_id`: dosen yang masih aktif; dengan `tahun_akademik_id`: dosen yang bertugas pada tahun itu (termasuk yang kini tidak aktif) |
+| `statistik-mahasiswa` | penerimaan per tahun (daya tampung, pendaftar, lulus seleksi, mahasiswa baru), mahasiswa aktif reguler/transfer, mahasiswa asing (hanya bila pernah diisi; dicatat terpisah, tidak dijumlahkan ke mahasiswa aktif), aktif per prodi |
+| `statistik-lulusan` | jumlah lulusan, lulusan tepat waktu (%), IPK rata-rata dan masa studi (berbobot jumlah lulusan), lulusan per prodi |
+| `kurikulum` | SKS per semester, jenis mata kuliah, kelengkapan RPS, mata kuliah per prodi (kurikulum aktif). Angkanya bersumber dari **mata kuliah** kurikulum aktif, bukan dari data kurikulum itu sendiri; tanpa mata kuliah, kartu dan grafiknya nol |
+| `penelitian`, `pkm` | kegiatan per tahun, dana per tahun menurut sumber, komposisi sumber dana, mahasiswa terlibat, kegiatan per prodi |
+| `publikasi` | publikasi per tahun terbit menurut jenis, tingkat, sitasi, publikasi per prodi |
+| `kerja-sama` | tingkat, kerja sama baru per tahun, bidang, kerja sama per prodi; kartu "berakhir ≤ 6 bulan" |
+| `sarana` | jenis, kondisi, sarana per prodi; kartu "Sarana bersama" = jumlah baris bertanda `is_bersama` (milik fakultas, hanya dapat ditandai Staf Fakultas) |
+| `keuangan` | perolehan dan penggunaan per tahun, serapan (%), penggunaan menurut kategori pada tahun terakhir |
+
+#### Dosen per tahun akademik
+
+Jumlah dosen berbeda dari tahun ke tahun, tetapi orangnya sama. Karena itu **identitas dicatat sekali** di `dosen` (nama, NIDN/NUPTK, gelar, jabatan, pendidikan, status), sedangkan **keanggotaan per tahun** adalah satu baris `dosen_prodi` (prodi, tahun akademik, `jenis` homebase/pengampu, `proporsi_beban`, `sks_diampu`). Tahun akademik baru tidak menggandakan dosen; ia hanya menambah baris penugasan. Mesin indikator (rasio mahasiswa:dosen, dst.) sudah membaca penugasan per tahun secara proporsional.
+
+- **Daftar**: `GET /dosen?tahun_akademik_id=` hanya memuat dosen yang bertugas pada tahun itu (pada prodi dalam cakupan pemanggil), masing-masing satu kali walau bertugas di beberapa prodi. Tanpa saringan tahun, daftar tidak berubah. Dosen bersama tanpa penugasan sama sekali hanya tampil tanpa saringan tahun dan hanya bagi Dekan/Staf Fakultas.
+- **Ringkasan**: grafik `per_tahun` ("Jumlah dosen per tahun akademik") selalu memuat semua tahun yang punya penugasan; dosen lintas prodi dihitung sekali. Dengan `?tahun_akademik_id=`, kartu dan grafik komposisi (status, jabatan, pendidikan, per prodi) dihitung dari dosen yang bertugas pada tahun itu. Tahun yang tidak ada: `404`. **Batasan**: jabatan, pendidikan, dan status kepegawaian disimpan satu kali pada dosen, jadi komposisi tahun lampau memakai nilai saat ini (grafik mencatatnya), bukan riwayat.
+- **Salin penugasan** `POST /dosen/penugasan/salin` (K, SP, SF): menambahkan penugasan dari satu tahun ke tahun lain tanpa mengetik ulang.
+
+```json
+{ "dari_tahun_id": "…", "ke_tahun_id": "…", "prodi_id": null, "hanya_aktif": true, "pratinjau": false }
+```
+
+Hasilnya `{pratinjau, dari, ke, disalin, dosen, sudah_ada, jumlah_dilewati, dilewati: [{dosen_id, nama, prodi_kode, alasan, pesan}]}` (daftar `dilewati` maksimal 100). Aturannya: hanya menambah (penugasan yang sudah ada di tahun tujuan tidak disentuh dan dihitung `sudah_ada`; operasi aman diulang); `pratinjau=true` menghitung tanpa menyimpan; tanpa `prodi_id`, K/SP menyalin prodinya dan SF semua prodi, sedangkan `prodi_id` di luar cakupan menjawab `403`; tahun asal sama dengan tujuan `422`. Dilewati dengan alasan `nonaktif` (dosen `is_aktif = false`, kecuali `hanya_aktif=false`), `homebase_ada` (dosen sudah punya homebase di tahun tujuan; satu homebase per dosen per tahun), `proporsi_melebihi` (total `proporsi_beban` dosen di tahun tujuan akan melebihi 1), atau `laporan_terkunci`. `sks_diampu` tidak ikut disalin karena berbeda tiap tahun. Dicatat di log audit `dosen.salin_penugasan`.
+- **Impor** `POST /dosen/impor`: satu baris = satu dosen pada satu prodi di satu tahun akademik, memakai kolom `prodi_kode, tahun_akademik, jenis_penugasan, proporsi_beban, sks_diampu` di samping kolom data dosen. Dosen dikenali dari NIDN atau NUPTK (keduanya unik); bila sudah ada, **hanya penugasannya yang ditambah** dan data pribadinya tidak diubah, sehingga satu berkas per tahun dengan dosen yang sama tidak menggandakan identitas. Penugasan identik yang sudah tercatat dilaporkan `sudah_ada` (aman diulang), sedangkan isian berbeda untuk prodi dan tahun yang sama, homebase ganda, atau total proporsi > 1 dilaporkan per baris. Kolom penugasan boleh kosong semua (dosen bersama; hanya SF), tetapi bila terisi `prodi_kode` dan `tahun_akademik` wajib bersama. Dosen tanpa NIDN/NUPTK tidak dapat dikenali dan dibuat baru; untuk mereka gunakan salin penugasan. Respons impor dosen memuat `rincian: {baru, penugasan_ditambah, sudah_ada}`.
+
+#### Mata kuliah per kurikulum
+
+Mata kuliah (kode, nama, SKS, semester, jenis, `ada_rps`) adalah anak kurikulum dan sumber grafik pemantauan kurikulum. Kolomnya tidak ada pada impor kurikulum, jadi dikelola lewat endpoint tersendiri (layar Data inti → Kurikulum → tombol "Mata kuliah"):
+
+| Metode | Jalur | Peran | Keterangan |
+|---|---|---|---|
+| GET | `/kurikulum/{id}/mata-kuliah` | D, K, SP, SF | Daftar mata kuliah |
+| POST | `/kurikulum/{id}/mata-kuliah` | K, SP, SF | Menambah satu mata kuliah; kode unik per kurikulum |
+| PATCH | `/mata-kuliah/{id}` | K, SP, SF | Mengubah; nilai baru divalidasi penuh (SKS > 0, semester 1–14, jenis `wajib`/`pilihan`), kode ganda `422` |
+| DELETE | `/mata-kuliah/{id}` | K | Menghapus |
+| GET | `/kurikulum/{id}/mata-kuliah/impor/templat?format=xlsx\|csv` | SP, SF | Templat berkolom `kode, nama, sks, semester, jenis, ada_rps` |
+| POST | `/kurikulum/{id}/mata-kuliah/impor?atomik=` | SP, SF | Impor CSV/XLSX untuk satu kurikulum (maks 2000 baris, 5 MB); hanya menambah, baris bermasalah dilaporkan dengan nomornya, `atomik=true` membatalkan semuanya. `ada_rps` menerima TRUE/FALSE atau ya/tidak |
+
 #### Templat impor
 
 `GET /{sumber}/impor/templat` mengembalikan berkas yang dapat langsung diisi. Daftar kolomnya diturunkan dari skema Pydantic yang sama dengan validasi impor, sehingga kolom, status wajib, dan pilihan nilai tidak dapat menyimpang dari aturan sebenarnya. XLSX berisi empat jenis lembar:
@@ -463,7 +553,7 @@ Data bersama lintas prodi (dosen, sarana fakultas, keuangan UPPS) dikelola SF.
 | `contoh` | Satu baris terisi. Terpisah dari `data` agar tidak ikut terimpor |
 | `prodi`, `tahun_akademik` | Kode yang sah dari basis data, untuk kolom `prodi_kode` dan `tahun_akademik` |
 
-Bentuk CSV hanya berisi baris judul (UTF-8 dengan BOM). Medan bersarang (daftar dosen, penulis, afiliasi) dan rujukan UUID lain tidak dapat diimpor lewat berkas datar sehingga tidak ada di templat. Kode tahun akademik yang tidak dikenal dilaporkan per baris: `Tahun akademik tidak dikenal: …`.
+Bentuk CSV hanya berisi baris judul (UTF-8 dengan BOM). Medan bersarang (daftar dosen, penulis) dan rujukan UUID lain tidak dapat diimpor lewat berkas datar sehingga tidak ada di templat. Pengecualian: penugasan dosen diratakan menjadi kolom `prodi_kode, tahun_akademik, jenis_penugasan, proporsi_beban, sks_diampu` (lihat "Dosen per tahun akademik"). Kode tahun akademik yang tidak dikenal dilaporkan per baris: `Tahun akademik tidak dikenal: …`.
 
 ### `POST /publikasi`
 
@@ -618,18 +708,88 @@ Tautan berakses `terbatas` tidak dapat dibuka link-checker tanpa login. Tautan s
 
 | Method | Endpoint | Peran | Fungsi |
 |---|---|---|---|
-| GET | `/standar-spm` | D, K, SF | Katalog standar dan butir dari SPM |
+| GET | `/standar-spm` | semua peran | Katalog standar dan butir dari SPM, termasuk luaran dan target per tahun |
 | POST, PATCH | `/standar-spm`, `/standar-spm/{id}` | SF | Mengelola standar |
-| POST, PATCH | `/standar-spm/{id}/butir`, `/butir-standar/{id}` | SF | Mengelola butir standar |
+| POST, PATCH | `/standar-spm/{id}/butir`, `/butir-standar/{id}` | SF | Mengelola butir standar (semua kolom, termasuk luaran dan cakupan LAM) |
+| POST | `/butir-standar/hapus` | SF | Hapus massal butir terpilih |
+| GET | `/standar-spm/impor/templat` | SF | Templat impor katalog. Parameter `format`: `xlsx` (bawaan) atau `csv` |
+| POST | `/standar-spm/impor` | SF | Impor XLSX/CSV; hanya menambah. Parameter `atomik` |
 | POST | `/standar-spm/{id}/validasi` | D | Memvalidasi katalog |
 | GET, POST | `/siklus-ppepp` | D (baca: K, SP, SF) | Daftar dan pembuatan siklus PPEPP |
 | GET | `/siklus-ppepp/{id}/penetapan` | D, K, SF, A | Butir sasaran yang ditetapkan. Saringan: `prodi_id` |
 | POST | `/siklus-ppepp/{id}/penetapan` | D | Menambah butir sasaran (P1) |
 | PATCH | `/penetapan/{id}` | D | Mengubah butir sasaran |
+| DELETE | `/penetapan/{id}` | D | Mengeluarkan butir sasaran yang masih `draf` (status menjadi `dibatalkan`, tercatat `penetapan.batal`; butir yang sama dapat dipilih lagi). Butir `ditetapkan` menjawab `409`; siklus selesai/dibatalkan juga `409` |
 | POST | `/siklus-ppepp/{id}/tetapkan` | D | Menetapkan resmi; membuat baris tahapan P2 sampai P5 untuk tiap prodi |
 | GET | `/penetapan/{id}/tahapan` | D, K, SP, SF, A | Tahapan per prodi. Saringan: `prodi_id` |
 | PUT | `/penetapan/{id}/tahapan/{tahap}` | K, SP, SF ¹ | Mengisi tahap (`pelaksanaan`, `evaluasi`, `pengendalian`, `peningkatan`) |
 | GET | `/siklus-ppepp/{id}/rekap` | D | Rekap kemajuan semua prodi dalam satu tampilan |
+| POST | `/siklus-ppepp/{id}/batalkan` | D | Membatalkan siklus yang belum selesai. Isi `{"alasan": "..."}` (opsional, masuk log audit) |
+| GET | `/siklus-ppepp/{id}/dampak` | D | Isi yang ikut hilang bila siklus dihapus: jumlah butir sasaran, tahapan (terisi), bukti tertaut, siklus turunan |
+| DELETE | `/siklus-ppepp/{id}` | D | Menghapus siklus beserta butir sasaran dan tahapannya. Parameter `dengan_isian=true` wajib bila siklus memuat butir yang sudah ditetapkan atau tahapan terisi (`409` tanpanya) |
+
+**Membatalkan dan menghapus siklus PPEPP.** Status siklus: `draf` → `ditetapkan` → `berjalan` → `selesai`, atau `dibatalkan` dari `draf`/`ditetapkan`/`berjalan` (siklus `selesai` tidak dapat dibatalkan, hanya dihapus). Siklus `dibatalkan` tetap tersimpan sebagai arsip namun terkunci: menambah/mengubah butir sasaran, `tetapkan`, `selesai`, dan pengisian tahapan menjawab `409`; ia tidak tampil di ringkasan dasbor, tidak dipakai sebagai bukti pelaksanaan SPMI pada pemetaan, dan tidak menjadi baseline (siklus baru tanpa `siklus_sebelumnya_id` memilih siklus terbaru yang tidak dibatalkan). Penghapusan menghapus butir sasaran, tahapan, dan tautan bukti (`ON DELETE CASCADE`); berkas bukti di pustaka tetap ada. Siklus lain yang memakai siklus ini sebagai baseline disambungkan ke pendahulunya dan nilai baseline yang bersumber darinya dilepas (`baseline_dilepas`). Keduanya dicatat di log audit (`siklus_ppepp.batal`, `siklus_ppepp.hapus`). Respons `GET /penetapan/{id}/tahapan` memuat `siklus: {id, nama, status}`.
+
+### Butir standar SPM: bentuk data
+
+`GET /standar-spm` mengembalikan standar beserta `butir`. Setiap butir mengikuti kolom rekap standar:
+
+```json
+{
+  "id": "…", "standar_id": "…",
+  "nomor": "O.07.01",
+  "pernyataan": "Dekan mengembangkan sistem tata kelola PT yang baik …",
+  "kelompok": "Akreditasi Unggul Prodi BAN-PT",
+  "lam": null,
+  "referensi": "Lamp. 3 PerBAN-PT No 36 Tahun 2025 (IAPS 5.1) Butir 1",
+  "status_indikator": "IKT",
+  "is_aktif": true,
+  "luaran": [
+    { "id": "…", "urutan": 1, "jenis_luaran": "a. Standar yang berlaku melampaui SN Dikti …", "target": { "2026/2027": "Tersedia dan Terlaksana", "2027/2028": "Tersedia dan Terlaksana" } },
+    { "id": "…", "urutan": 2, "jenis_luaran": "b. Implementasi SPMI di program studi …",      "target": { "2026/2027": "Tersedia" } }
+  ],
+  "instrumen_butir_ids": []
+}
+```
+
+- `lam`: `null` = berlaku untuk semua prodi; `{id, kode, nama}` = hanya prodi yang memakai LAM itu. Satu prodi hanya memakai satu LAM.
+- `luaran[].target`: kunci berformat `AAAA/AAAA+1`, nilai teks bebas (`"Tersedia"`, `"≥75%"`, …). Sel kosong tidak disimpan.
+- `POST /standar-spm/{id}/butir` dan `PATCH /butir-standar/{id}` menerima kolom yang sama (`lam_id` menggantikan `lam`). Pada PATCH, `luaran` yang dikirim **menggantikan seluruh** luaran butir; kolom yang tidak dikirim tidak berubah. `lam_id` tidak dapat diubah setelah butir dipakai pada penetapan (`422`).
+- Setiap perubahan butir mencabut validasi Dekan pada standarnya.
+- Kolom lama `indikator`, `target_default`, dan `satuan` tidak lagi diterima; isinya dipindahkan ke `luaran` oleh migrasi `0003`.
+
+### `POST /standar-spm/impor`
+
+Berkas XLSX atau CSV (maks 5 MB, 2000 baris), bidang formulir `berkas`. Kolom dikenali dari judulnya: `Standar`, `Butir Standar`, `Pernyataan Isi Standar`, `Jenis Luaran`, kolom tahun (`2026/2027`, …), `Referensi`, `Status Indikator Kinerja`, `Kelompok`, `LAM`. Rekap lama juga terbaca: `Indikator Kinerja` dikenali sebagai `Jenis Luaran`, `Reference` sebagai `Referensi`, dan kode standar boleh ditulis `B. PENELITIAN` (titik setelah kode diabaikan). Kolom tahun boleh tahun apa pun (mis. `2023/2024`); tahun akademik berjalan September–Agustus. Baris dengan `Butir Standar` kosong menambah luaran pada butir di atasnya. XLSX bertemplat dibaca dari lembar `data`; tanpa lembar `data`, setiap lembar bernama dibaca dan namanya menjadi `kelompok` (LAM dikenali dari nama lembar bila kolom `LAM` kosong).
+
+Impor **hanya menambah**: butir dengan `(standar, nomor)` yang sudah ada dilewati dan tidak diubah. Standar yang belum ada dibuat (`dokumen_sumber` = nama berkas). Standar yang bertambah butirnya kehilangan validasi Dekan.
+
+Respons `200`:
+
+```json
+{
+  "status": "selesai",
+  "standar_baru": ["A", "O", "F"],
+  "butir_ditambahkan": 95,
+  "luaran_ditambahkan": 107,
+  "butir_dilewati": [{ "lembar": "Pendidikan", "baris": 3, "standar": "A", "nomor": "A.01.02b", "alasan": "Sudah ada di katalog; tidak diubah." }],
+  "baris_gagal": [{ "lembar": null, "baris": 6, "kolom": "LAM", "pesan": "LAM 'X' tidak dikenal …" }]
+}
+```
+
+Dengan `?atomik=true` dan ada `baris_gagal`, `status` = `dibatalkan` dan tidak ada yang disimpan.
+
+### `POST /butir-standar/hapus`
+
+Permintaan `{"ids": ["…", "…"]}` (1 sampai 500). Butir yang sudah dipakai pada penetapan PPEPP dilewati; sisanya dihapus beserta luarannya.
+
+```json
+{ "dihapus": 2, "dilewati": [{ "id": "…", "nomor": "H.01", "alasan": "Sudah dipakai pada penetapan PPEPP; nonaktifkan saja agar riwayatnya utuh." }] }
+```
+
+### Cakupan LAM pada penetapan
+
+`POST /siklus-ppepp/{id}/penetapan` menolak (`422`) `prodi_id` yang LAM-nya berbeda dari LAM butir. Bila `prodi_id` kosong dan butirnya ber-LAM, penetapan berlaku untuk semua prodi ber-LAM itu saja: `tetapkan` hanya membuat tahapan untuk prodi tersebut, dan daftar penetapan, rekap, serta ringkasan dasbor prodi lain tidak memuatnya. Daftar penetapan menyertakan `lam_kode` (atau `null`).
 
 ### `POST /siklus-ppepp/{id}/penetapan`
 
@@ -645,8 +805,8 @@ Permintaan:
   "target_nilai": 1.0,
   "target_satuan": "publikasi/dosen/tahun",
   "target_deskripsi": "Minimal satu publikasi per dosen tetap per tahun.",
-  "periode_mulai": "2026-08-01",
-  "periode_selesai": "2027-07-31",
+  "periode_mulai": "2026-09-01",
+  "periode_selesai": "2027-08-31",
   "penanggung_jawab_id": null
 }
 ```
@@ -761,9 +921,12 @@ Hasil impor indikator melaporkan baris bermasalah beserta nomornya tanpa membata
 | GET | `/laporan/{id}/pengajuan` | D, K | Riwayat pengajuan |
 | GET | `/pengajuan/{id}` | D, K | Cuplikan dan catatan satu pengajuan |
 | PATCH | `/catatan-validasi/{id}` | K | Menandai catatan selesai ditindaklanjuti |
-| POST | `/siklus/{id}/ekspor` | D, K, SP, SF | Meminta dokumen (`202`) |
-| GET | `/ekspor/{id}` | pemohon, D | Status tugas ekspor |
-| GET | `/ekspor/{id}/unduh` | pemohon, D | URL unduh sementara |
+| POST | `/siklus/{id}/ekspor` | D, K, SP, SF | Meminta dokumen (`202`). Dokumen baru menggantikan yang lama setelah selesai |
+| GET | `/siklus/{id}/ekspor/terakhir` | D, K, SP, SF | Dokumen terakhir per jenis yang masih tersimpan, beserta permintaan yang lebih baru (antre, diproses, gagal) |
+| GET | `/ekspor/{id}` | pemohon, D, tim prodi siklus ² | Status tugas ekspor |
+| GET | `/ekspor/{id}/unduh` | pemohon, D, tim prodi siklus ² | URL unduh sementara |
+
+² Dokumen terakhir milik siklus bersifat bersama: siapa pun yang boleh membaca prodi siklus itu (K, SP; SF dan D untuk semua prodi) dapat melihat dan mengunduhnya, kecuali `gap_analysis` yang khusus Dekan.
 
 Alur status: `draft` → `menunggu_validasi` → `disetujui`, atau kembali ke `draft` bila dikembalikan.
 
@@ -847,6 +1010,21 @@ Respons `202`:
 
 ```json
 { "id": "78787878-9090-4a1a-8b2b-c3c3c3c3c3c3", "status": "antre", "jenis": "led", "format": "docx" }
+```
+
+#### Hanya dokumen terakhir yang disimpan
+
+Untuk setiap siklus dan jenis dokumen (`led`, `data_kuantitatif`, `gap_analysis`) sistem menyimpan satu dokumen saja: yang terakhir selesai dibuat, apa pun formatnya. Begitu dokumen baru selesai, berkas dan catatan dokumen lama dihapus dari penyimpanan. Bila pembuatan ulang gagal atau masih antre, dokumen lama tetap tersimpan dan dapat diunduh. Setiap malam (03.00) tugas `simak.pangkas_ekspor` membuang catatan gagal, permintaan macet (> 1 hari), dan dokumen selesai selain yang terbaru. Dokumen final dapat dibuat ulang kapan saja dari cuplikan pengajuan yang disetujui, sehingga tidak perlu disimpan berlapis.
+
+`GET /siklus/{id}/ekspor/terakhir`:
+
+```json
+[{
+  "jenis": "led",
+  "dokumen": { "id": "78787878-9090-4a1a-8b2b-c3c3c3c3c3c3", "status": "selesai", "format": "docx", "ukuran_byte": 1843200,
+               "selesai_pada": "2026-10-22T10:01:12+07:00", "diminta_oleh": "Kaprodi Kimia", "metadata": { "final": false } },
+  "permintaan_baru": null
+}]
 ```
 
 `GET /ekspor/{id}` setelah selesai:
@@ -1091,7 +1269,15 @@ Bila tidak ada konfigurasi aktif atau koneksi gagal, jawabannya `503 LLM_TIDAK_T
 | GET | `/log-audit` | D, IT | Saringan: `pengguna_id`, `aksi`, `entitas`, `prodi_id`, `dari`, `sampai` |
 | GET | `/pengaturan` | IT | Pengaturan sistem |
 | PUT | `/pengaturan/{kunci}` | IT | Mengubah pengaturan (misalnya lama kunci akun, batas ukuran berkas) |
+| GET | `/pemeliharaan/backup` | IT | Daftar backup (`data`), pengaturan jadwal dan retensi, status tugas terkini, dan riwayat operasi |
+| POST | `/pemeliharaan/backup` | IT | Backup manual (`202`); `409` bila backup atau pemulihan lain sedang berjalan |
+| POST | `/pemeliharaan/backup/{nama}/pulihkan` | IT | Memulihkan dari backup (`202`). Isi: `{"konfirmasi": "PULIHKAN", "alasan": "…"}` (alasan minimal 5 karakter). `400` bila nama tidak sah atau backup dari versi aplikasi yang lebih baru, `404` bila tidak ada, `422` bila konfirmasi salah |
+| GET | `/pemeliharaan/status` | publik | Kemajuan tugas terkini (`jenis`, `status`, `tahap`, `nama`) tanpa data sensitif; tetap menjawab saat pemulihan |
 | GET | `/health` | publik | Pemeriksaan kesehatan layanan |
+
+### Backup dan pemulihan
+
+Nama backup berbentuk `20261021-000000-harian` (waktu WIB dan jenis: `harian`, `manual`, `pra-pulih`); bentuk lain ditolak. Backup harian dijadwalkan pukul 00:00 WIB dan backup yang lebih tua dari `BACKUP_RETENSI_HARI` (14) dihapus, kecuali yang terbaru. Selama pemulihan, semua endpoint selain `/health` dan `/pemeliharaan/status` menjawab `503 SISTEM_DIPULIHKAN`. Aksi audit: `pemeliharaan.backup_manual`, `pemeliharaan.pulih_diminta`, `pemeliharaan.pulih`.
 
 ### `GET /log-audit`
 

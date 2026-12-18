@@ -48,7 +48,14 @@ SPEC_LIST: tuple[Spec, ...] = (
         filter_boleh=("status_kepegawaian", "jabatan_akademik", "is_aktif", "pendidikan_tertinggi"),
         sf_bebas=True,
         nama="Dosen",
-        catatan_impor=("Afiliasi prodi dosen tidak diimpor; atur dari formulir dosen setelah impor.",),
+        catatan_impor=(
+            "Satu baris = satu dosen pada satu prodi di satu tahun akademik. Identitas dosen cukup ditulis sekali: untuk tahun lain, "
+            "tulis baris baru dengan NIDN/NUPTK yang sama dan tahun_akademik lain; data pribadi dosen yang sudah tersimpan tidak diubah.",
+            "Dosen tanpa NIDN/NUPTK tidak dapat dikenali otomatis dan akan dibuat sebagai dosen baru; untuk tahun berikutnya pakai "
+            "tombol 'Salin penugasan' pada halaman Dosen.",
+            "Kolom penugasan (prodi_kode, tahun_akademik, jenis_penugasan, proporsi_beban, sks_diampu) boleh dikosongkan seluruhnya; "
+            "dosen tanpa penugasan hanya dapat diimpor Staf Fakultas.",
+        ),
     ),
     Spec(
         "statistik-mahasiswa",

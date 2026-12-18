@@ -1,9 +1,10 @@
 """Use case manajemen akun dan penugasan peran.
 
 * Dekan: kebijakan (siapa berperan apa, cakupan prodi, aktivasi asesor) — US-G2, §3.4.
-* Admin IT: operasi akun — membuat akun beserta penugasan perannya, mengatur/reset sandi, buka kunci, nonaktif —
-  tanpa akses konten (US-A1). Admin IT boleh mengatur sandi sementara akun mana pun (termasuk Dekan yang lupa sandi),
-  tetapi tidak menetapkan peran Dekan, dan penugasan asesor darinya hanya berstatus usulan sampai Dekan menyetujui (EC-26/28).
+* Admin IT: operasi akun — membuat akun beserta penugasan perannya, mengubah nama, mengatur/reset sandi, buka kunci, nonaktif —
+  tanpa akses konten (US-A1). Admin IT boleh mengatur sandi, surel, nama, dan peran akun mana pun, termasuk Dekan.
+  Pagar yang tersisa: ia tidak mengubah peran akunnya sendiri (agar tak memberi dirinya akses konten), dan penugasan
+  asesor darinya hanya berstatus usulan sampai Dekan menyetujui (EC-26/28).
 * Kaprodi: hanya mengusulkan asesor untuk prodinya.
 """
 
@@ -143,17 +144,10 @@ class ManajemenAkun:
         )
         return ada.first() is not None
 
-    @staticmethod
-    def _tolak_dekan_oleh_it(pemanggil: Pemanggil, peran: Peran) -> None:
-        """Peran Dekan hanya ditetapkan Dekan; Admin IT tidak boleh mengangkat Dekan (pemisahan tugas)."""
-        if peran == Peran.DEKAN and not pemanggil.punya(D):
-            raise AksesDitolak(alasan="admin_it_tidak_menetapkan_dekan")
-
     async def buat(self, pemanggil: Pemanggil, data: Any) -> dict[str, Any]:
         pemanggil.wajib(D, IT)
         for pa in data.penugasan:
             self._periksa_cakupan(pa.peran, pa.prodi_id)
-            self._tolak_dekan_oleh_it(pemanggil, pa.peran)
         async with self.uow:
             sandi = data.password_awal
             if sandi:
@@ -204,8 +198,13 @@ class ManajemenAkun:
         return await self.rincian(pengguna.id)
 
     async def ubah(self, pemanggil: Pemanggil, pengguna_id: UUID, data: Any) -> dict[str, Any]:
-        pemanggil.wajib(D)
+        """Mengubah nama atau status akun mana pun (termasuk akun sendiri untuk nama). Peran diatur lewat penugasan."""
+        pemanggil.wajib(D, IT)
         perubahan = data.model_dump(exclude_unset=True, exclude_none=True)
+        if "nama" in perubahan:
+            perubahan["nama"] = perubahan["nama"].strip()
+            if len(perubahan["nama"]) < 2:
+                raise ValidasiGagal("Nama minimal 2 karakter.", details=[{"kolom": "nama"}])
         if perubahan.get("status") == StatusPengguna.NONAKTIF and pengguna_id == pemanggil.id:
             raise ValidasiGagal("Tidak dapat menonaktifkan akun sendiri.")
         async with self.uow:
@@ -226,6 +225,19 @@ class ManajemenAkun:
             p.status = StatusPengguna.NONAKTIF
             await tokens.cabut_semua_refresh(self.session, p.id)
             await audit.catat(self.session, "pengguna.nonaktifkan", pemanggil=pemanggil, entitas="pengguna", entitas_id=p.id)
+        return await self.rincian(pengguna_id)
+
+    async def aktifkan(self, pemanggil: Pemanggil, pengguna_id: UUID) -> dict[str, Any]:
+        """Mengaktifkan kembali akun nonaktif. Kunci login dan hitungan gagal login ikut dibersihkan; sandi lama tetap
+        berlaku (bila lupa, Admin IT menetapkan sandi sementara)."""
+        pemanggil.wajib(D, IT)
+        async with self.uow:
+            p = await self._ambil(pengguna_id)
+            if p.status == StatusPengguna.AKTIF:
+                raise KonflikStatus("Akun sudah aktif.")
+            p.status = StatusPengguna.AKTIF
+            p.jumlah_gagal_login, p.terkunci_sampai = 0, None
+            await audit.catat(self.session, "pengguna.aktifkan", pemanggil=pemanggil, entitas="pengguna", entitas_id=p.id)
         return await self.rincian(pengguna_id)
 
     async def buka_kunci(self, pemanggil: Pemanggil, pengguna_id: UUID, alasan: str) -> dict[str, Any]:
@@ -354,8 +366,9 @@ class ManajemenAkun:
         mengusulkan = False
         if not pemanggil.punya(D):
             if pemanggil.punya(IT):
-                # Admin IT mengatur peran akun, tetapi asesor tetap menunggu persetujuan Dekan.
-                self._tolak_dekan_oleh_it(pemanggil, data.peran)
+                # Admin IT mengatur peran akun lain, tetapi asesor tetap menunggu persetujuan Dekan.
+                if data.pengguna_id == pemanggil.id:
+                    raise ValidasiGagal("Admin IT tidak dapat menambah peran pada akunnya sendiri.")
                 mengusulkan = data.peran == Peran.ASESOR
             else:
                 # Kaprodi hanya boleh mengusulkan asesor untuk prodinya sendiri (§3.4).
@@ -463,7 +476,6 @@ class ManajemenAkun:
         if penugasan is None:
             raise TidakDitemukan("Penugasan tidak ditemukan.")
         if not pemanggil.punya(D):
-            self._tolak_dekan_oleh_it(pemanggil, penugasan.peran)
             if penugasan.pengguna_id == pemanggil.id:
                 raise ValidasiGagal("Tidak dapat mencabut penugasan milik sendiri.")
         if penugasan.status == StatusPenugasan.DICABUT:

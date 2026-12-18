@@ -1,11 +1,20 @@
 import type { ReactNode } from "react";
 import { Link } from "react-router-dom";
-import { labelEnum } from "../lib/format";
+import { labelEnum, sisaHari } from "../lib/format";
 
 type Warna = "blue" | "lime" | "red" | "amber" | "";
 
 export function Pill({ warna = "", dot, children }: { warna?: Warna; dot?: boolean; children: ReactNode }) {
   return <span className={`pill${warna ? ` pill--${warna}` : ""}${dot ? " pill--dot" : ""}`}>{children}</span>;
+}
+
+/** Penanda sisa waktu menuju tenggat: biru (longgar), kuning (≤ 14 hari), merah (lewat). */
+export function ChipTenggat({ tanggal }: { tanggal?: string | null }) {
+  const sisa = sisaHari(tanggal);
+  if (sisa === null) return null;
+  if (sisa < 0) return <Pill warna="red" dot>Terlambat {-sisa} hari</Pill>;
+  if (sisa === 0) return <Pill warna="amber" dot>Jatuh tempo hari ini</Pill>;
+  return <Pill warna={sisa <= 14 ? "amber" : "blue"} dot>{sisa} hari lagi</Pill>;
 }
 
 const WARNA_STATUS: Record<string, Warna> = {

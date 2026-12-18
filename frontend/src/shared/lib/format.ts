@@ -44,3 +44,12 @@ export const inisial = (nama: string): string =>
     .join("");
 
 export const namaLam = (lam?: string | null): string => (lam ? lam.replace(/_/g, " ") : "—");
+
+/** Selisih hari kalender dari hari ini ke tanggal (negatif = sudah lewat); null bila tanggal kosong. */
+export const sisaHari = (v?: string | null): number | null => {
+  if (!v) return null;
+  const sasaran = new Date(`${v.slice(0, 10)}T00:00:00`);
+  const hari = new Date();
+  hari.setHours(0, 0, 0, 0);
+  return Math.round((sasaran.getTime() - hari.getTime()) / 86_400_000);
+};

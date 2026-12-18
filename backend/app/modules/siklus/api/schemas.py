@@ -56,8 +56,10 @@ class NarasiIn(Dasar):
 
 
 class PenugasanButirIn(Dasar):
-    pengelola: PengelolaButir
-    penanggung_jawab_id: UUID | None = None
+    pengelola: PengelolaButir | None = Field(
+        default=None, description="Kosong = pengelola saat ini dipertahankan. Hanya Dekan yang boleh mengubahnya"
+    )
+    penanggung_jawab_id: UUID | None = Field(default=None, description="Kosong = tanpa penanggung jawab")
 
 
 class PenugasanMassalIn(PenugasanButirIn):

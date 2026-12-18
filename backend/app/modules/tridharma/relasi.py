@@ -41,7 +41,10 @@ class Penangan:
     async def ekstra(self, session: AsyncSession, obj: Any) -> dict[str, Any]:
         return {}
 
-    def saring(self, stmt: Select[Any], model: Any, cakupan: CakupanProdi, prodi_id: UUID | None) -> Select[Any]:
+    def saring(
+        self, stmt: Select[Any], model: Any, cakupan: CakupanProdi, prodi_id: UUID | None, tahun_id: UUID | None = None
+    ) -> Select[Any]:
+        """Membatasi ``stmt`` pada prodi yang boleh dibaca. ``tahun_id`` hanya dipakai sumber yang keanggotaannya per tahun (dosen)."""
         raise NotImplementedError
 
 
@@ -76,7 +79,9 @@ class Langsung(Penangan):
             return []  # tingkat UPPS: hanya Staf Fakultas (diperiksa layanan)
         raise ValidasiGagal("prodi_id wajib diisi.", details=[{"kolom": self.kolom}])
 
-    def saring(self, stmt: Select[Any], model: Any, cakupan: CakupanProdi, prodi_id: UUID | None) -> Select[Any]:
+    def saring(
+        self, stmt: Select[Any], model: Any, cakupan: CakupanProdi, prodi_id: UUID | None, tahun_id: UUID | None = None
+    ) -> Select[Any]:
         kolom = getattr(model, self.kolom)
         if prodi_id:
             stmt = stmt.where(kolom == prodi_id)
@@ -116,7 +121,9 @@ class Penghubung(Penangan):
         baris = (await session.execute(select(self.penghubung).where(kolom_fk == obj.id))).scalars().all()
         return {"atribusi_prodi": [{"prodi_id": b.prodi_id, "proporsi": b.proporsi} for b in baris]}
 
-    def saring(self, stmt: Select[Any], model: Any, cakupan: CakupanProdi, prodi_id: UUID | None) -> Select[Any]:
+    def saring(
+        self, stmt: Select[Any], model: Any, cakupan: CakupanProdi, prodi_id: UUID | None, tahun_id: UUID | None = None
+    ) -> Select[Any]:
         kolom_fk = getattr(self.penghubung, self.fk)
         sub = select(kolom_fk)
         if prodi_id:
@@ -168,11 +175,17 @@ class Afiliasi(Penangan):
             ]
         }
 
-    def saring(self, stmt: Select[Any], model: Any, cakupan: CakupanProdi, prodi_id: UUID | None) -> Select[Any]:
+    def saring(
+        self, stmt: Select[Any], model: Any, cakupan: CakupanProdi, prodi_id: UUID | None, tahun_id: UUID | None = None
+    ) -> Select[Any]:
+        """Dosen yang bertugas pada prodi (dan tahun akademik, bila diberikan) dalam cakupan. Dosen tanpa penugasan sama sekali
+        (data bersama fakultas) hanya terlihat bila tidak ada saringan prodi/tahun dan cakupannya seluruh prodi."""
         sub = select(DosenProdi.dosen_id)
         if prodi_id:
             sub = sub.where(DosenProdi.prodi_id == prodi_id)
+        if tahun_id:
+            sub = sub.where(DosenProdi.tahun_akademik_id == tahun_id)
         if not cakupan.semua:
             sub = sub.where(DosenProdi.prodi_id.in_(cakupan.prodi_ids))
             return stmt.where(model.id.in_(sub))
-        return stmt.where(model.id.in_(sub)) if prodi_id else stmt
+        return stmt.where(model.id.in_(sub)) if (prodi_id or tahun_id) else stmt

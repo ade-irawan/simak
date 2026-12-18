@@ -106,7 +106,7 @@ export const api = {
   post: <T = any>(path: string, body?: unknown, query?: Query) => request<T>(path, { method: "POST", body: body ?? {}, query }),
   put: <T = any>(path: string, body?: unknown, query?: Query) => request<T>(path, { method: "PUT", body: body ?? {}, query }),
   patch: <T = any>(path: string, body?: unknown) => request<T>(path, { method: "PATCH", body }),
-  del: <T = any>(path: string) => request<T>(path, { method: "DELETE" }),
+  del: <T = any>(path: string, query?: Query) => request<T>(path, { method: "DELETE", query }),
   upload: <T = any>(path: string, form: FormData, query?: Query) => request<T>(path, { method: "POST", form, query }),
 };
 

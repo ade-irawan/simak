@@ -35,6 +35,7 @@ from app.modules.instrumen.public import JenisEntitas
 from app.modules.laporan import public as laporan
 from app.modules.referensi import public as referensi
 from app.modules.tridharma import models as m
+from app.modules.tridharma import penugasan
 from app.modules.tridharma.registry import Spec
 from app.modules.tridharma.templat import kolom_impor
 
@@ -43,6 +44,15 @@ KOLOM_INTERNAL = {"deleted_at"}
 
 def _sekarang() -> datetime:
     return datetime.now(UTC)
+
+
+def _kolom_galat(exc: Exception) -> str:
+    """Kolom berkas yang bermasalah bila galat menyebutkannya (``KolomBermasalah`` atau ``details``), selain itu ``-``."""
+    kolom = getattr(exc, "kolom", None)
+    if kolom is None:
+        rincian = getattr(exc, "details", None) or []
+        kolom = next((d["kolom"] for d in rincian if isinstance(d, dict) and d.get("kolom")), None)
+    return str(kolom) if kolom else "-"
 
 
 class LayananDataInti:
@@ -154,7 +164,7 @@ class LayananDataInti:
         cakupan = pemanggil.cakupan_baca()
         if prodi_id and not cakupan.mengizinkan(prodi_id):
             raise AksesDitolak(alasan="di_luar_cakupan_prodi")
-        stmt = self.spec.penangan.saring(self._dasar(), self.model, cakupan, prodi_id)
+        stmt = self.spec.penangan.saring(self._dasar(), self.model, cakupan, prodi_id, tahun_akademik_id)
         if tahun_akademik_id and self.spec.kolom_tahun:
             stmt = stmt.where(getattr(self.model, self.spec.kolom_tahun) == tahun_akademik_id)
         if status_data and "status_data" in self.kolom_tabel:
@@ -471,6 +481,9 @@ class LayananDataInti:
         self, baris: dict[str, Any], prodi_kode: dict[str, UUID], tahun_kode: dict[str, UUID] | None = None
     ) -> dict[str, Any]:
         hasil: dict[str, Any] = {}
+        afiliasi: dict[str, Any] | None = None
+        if self.spec.entitas == JenisEntitas.DOSEN:
+            baris, afiliasi = penugasan.pisahkan_penugasan(baris, prodi_kode, tahun_kode or {})
         for k, v in baris.items():
             if isinstance(v, str):
                 v = v.strip()
@@ -497,6 +510,8 @@ class LayananDataInti:
             if medan is not None and str(medan.annotation).startswith("list[") and isinstance(v, str):
                 v = [x.strip() for x in v.split(",") if x.strip()]
             hasil[k] = v
+        if afiliasi:
+            hasil["afiliasi"] = [afiliasi]
         return hasil
 
     async def templat_impor(self, format: str) -> tuple[bytes, str, str]:
@@ -535,17 +550,19 @@ class LayananDataInti:
         prodi_kode = {p.kode.upper(): p.id for p in await referensi.daftar_prodi(self.session)}
         tahun_kode = {t.kode.strip().upper(): t.id for t in await referensi.daftar_tahun_akademik(self.session)}
         berhasil, gagal = 0, []
+        rekap = {"baru": 0, "penugasan_ditambah": 0, "sudah_ada": 0}
         for no, mentah in enumerate(baris_mentah, start=2):  # baris 1 = judul
             try:
                 skema = self.spec.skema.model_validate(self._siapkan_baris(mentah, prodi_kode, tahun_kode))
                 async with self.session.begin_nested():
-                    await self._buat_tanpa_komit(pemanggil, skema)
+                    rekap[await self._buat_tanpa_komit(pemanggil, skema)] += 1
                 berhasil += 1
             except ValidationError as exc:
                 for e in exc.errors():
-                    gagal.append({"baris": no, "kolom": ".".join(str(x) for x in e["loc"]), "pesan": e["msg"]})
+                    kolom = ".".join(str(x) for x in e["loc"])
+                    gagal.append({"baris": no, "kolom": penugasan.nama_kolom_impor(kolom), "pesan": e["msg"]})
             except (GalatDomain, ValueError) as exc:
-                gagal.append({"baris": no, "kolom": "-", "pesan": getattr(exc, "pesan", str(exc))})
+                gagal.append({"baris": no, "kolom": _kolom_galat(exc), "pesan": getattr(exc, "pesan", str(exc))})
         if gagal and atomik:
             await self.session.rollback()
             return {"status": "dibatalkan", "baris_berhasil": 0, "baris_gagal": gagal}
@@ -557,10 +574,71 @@ class LayananDataInti:
             detail={"berhasil": berhasil, "gagal": len(gagal)},
         )
         await self.session.commit()
-        return {"status": "selesai", "baris_berhasil": berhasil, "baris_gagal": gagal}
+        hasil: dict[str, Any] = {"status": "selesai", "baris_berhasil": berhasil, "baris_gagal": gagal}
+        if self.spec.entitas == JenisEntitas.DOSEN:
+            hasil["rincian"] = rekap  # dosen baru / dosen dikenal yang ditambah penugasannya / penugasan yang sudah tercatat
+        return hasil
 
-    async def _buat_tanpa_komit(self, pemanggil: Pemanggil, skema: BaseModel) -> None:
+    async def _dosen_dikenal(self, data: dict[str, Any]) -> Any | None:
+        """Dosen yang sudah tercatat dengan NIDN atau NUPTK yang sama (keduanya unik), atau None."""
+        cocok: dict[UUID, Any] = {}
+        for kol in ("nidn", "nuptk"):
+            if data.get(kol):
+                for o in (await self.session.execute(self._dasar().where(getattr(m.Dosen, kol) == data[kol]))).scalars():
+                    cocok[o.id] = o
+        if len(cocok) > 1:
+            raise ValidasiGagal("NIDN dan NUPTK pada baris ini merujuk dosen yang berbeda.", details=[{"kolom": "nidn"}])
+        return next(iter(cocok.values()), None)
+
+    async def _tambah_penugasan(self, pemanggil: Pemanggil, dosen: Any, data: dict[str, Any]) -> str:
+        """Dosen sudah ada: identitasnya tidak diubah atau digandakan, hanya penugasan per tahunnya yang ditambahkan."""
+        await self._wajib_tulis(pemanggil, {a.prodi_id for a in data["afiliasi"]})
+        ditambah = 0
+        for a in data["afiliasi"]:
+            ada = (
+                await self.session.execute(
+                    select(m.DosenProdi).where(
+                        m.DosenProdi.dosen_id == dosen.id,
+                        m.DosenProdi.prodi_id == a.prodi_id,
+                        m.DosenProdi.tahun_akademik_id == a.tahun_akademik_id,
+                    )
+                )
+            ).scalar_one_or_none()
+            if ada is not None:
+                if (ada.jenis, ada.proporsi_beban) != (a.jenis, a.proporsi_beban):
+                    raise ValidasiGagal(
+                        "Penugasan dosen ini pada prodi dan tahun tersebut sudah tercatat dengan isian berbeda; ubah lewat formulir dosen.",
+                        details=[{"kolom": "jenis_penugasan"}],
+                    )
+                continue
+            if await penugasan.proporsi_terpakai(self.session, dosen.id, a.tahun_akademik_id) + a.proporsi_beban > penugasan.BATAS_PROPORSI:
+                raise ValidasiGagal("Total proporsi beban dosen pada tahun itu akan melebihi 1.", details=[{"kolom": "proporsi_beban"}])
+            self.session.add(
+                m.DosenProdi(
+                    dosen_id=dosen.id,
+                    prodi_id=a.prodi_id,
+                    tahun_akademik_id=a.tahun_akademik_id,
+                    jenis=a.jenis,
+                    proporsi_beban=a.proporsi_beban,
+                    sks_diampu=a.sks_diampu,
+                )
+            )
+            try:
+                await self.session.flush()
+            except IntegrityError as exc:
+                raise ValidasiGagal(
+                    "Dosen ini sudah punya homebase lain pada tahun akademik tersebut.", details=[{"kolom": "jenis_penugasan"}]
+                ) from exc
+            ditambah += 1
+        return "penugasan_ditambah" if ditambah else "sudah_ada"
+
+    async def _buat_tanpa_komit(self, pemanggil: Pemanggil, skema: BaseModel) -> str:
+        """Mengembalikan ``baru`` (data dibuat), ``penugasan_ditambah`` atau ``sudah_ada`` (dosen sudah dikenal)."""
         data = {k: getattr(skema, k) for k in type(skema).model_fields}
+        if self.spec.entitas == JenisEntitas.DOSEN and data.get("afiliasi"):
+            dikenal = await self._dosen_dikenal(data)
+            if dikenal is not None:
+                return await self._tambah_penugasan(pemanggil, dikenal, data)
         prodi = await self._terapkan_prodi(pemanggil, data)
         self.spec.penangan.lengkapi_input(data, prodi)
         prodi_set = {p for p, _ in prodi}
@@ -578,3 +656,4 @@ class LayananDataInti:
             await self.session.flush()
         except IntegrityError as exc:
             raise self._galat_integritas(exc) from exc
+        return "baru"

@@ -44,3 +44,19 @@
 .toolbar { display: flex; gap: 0.7rem; flex-wrap: wrap; align-items: center; margin-bottom: 1rem; }
 .toolbar .input { max-width: 280px; }
 .toolbar select.input { max-width: 220px; }
+
+/* ---- katalog standar SPM (mengikuti susunan rekap standar) ---- */
+.katalog-table th, .katalog-table td { vertical-align: top; }
+.katalog-table td.pernyataan { min-width: 340px; max-width: 520px; }
+.katalog-table td.luaran { min-width: 220px; max-width: 360px; }
+.katalog-table td.target { min-width: 120px; max-width: 200px; white-space: pre-line; overflow-wrap: anywhere; }
+.katalog-table td.referensi { min-width: 160px; max-width: 240px; }
+.katalog-table th.centang, .katalog-table td.centang { width: 36px; padding-right: 0; }
+.katalog-table tr.kelompok-row td { background: var(--wash-1); font-weight: 600; font-size: 0.82rem; }
+.katalog-table tr.sub-luaran td { border-bottom-style: dashed; }
+.teks-panjang { white-space: pre-line; overflow-wrap: anywhere; }
+.teks-panjang.is-ringkas { display: -webkit-box; -webkit-line-clamp: 6; -webkit-box-orient: vertical; overflow: hidden; }
+.btn-tautan { background: none; border: 0; padding: 0; margin-top: 0.2rem; color: var(--blue); cursor: pointer; font-size: 0.78rem; }
+.btn-tautan:hover { text-decoration: underline; }
+.luaran-card { border: 1px solid var(--line); border-radius: 12px; padding: 0.8rem; background: var(--wash-1); }
+.grid-tahun { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 0.6rem; }
